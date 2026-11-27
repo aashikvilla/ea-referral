@@ -33,5 +33,5 @@ async function ReferralContent({
   params: PageProps<"/referral/[jobId]">["params"];
 }) {
   const { jobId } = await params;
-  return <IntakeFlow jobId={jobId} />;
+  return <IntakeFlow key={jobId} jobId={jobId} />;
 }

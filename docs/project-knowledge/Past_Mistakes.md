@@ -16,9 +16,9 @@ Vercel selects the newest supported major when `package.json` permits any future
 
 `vercel deploy` from the workspace included an untracked `.env` in the deployment file list despite the repository ignore rule. The URL returned the app's HTML fallback, not env contents, and the GitHub-triggered production deployment excluded env files. Prefer Git-backed deployments when local env files exist; otherwise add an explicit `.vercelignore` rule and verify the uploaded file list before promoting.
 
-## Don't let an inconclusive site check override an owner confirmation
+## Do not treat stored jobs as proof of a current listing
 
-EA's listing HTML may omit structured availability data even when the role page exists. Keep automatic availability `unknown` without authoritative open/closed evidence; do not treat HTTP 200 or an Apply link as proof. The candidate lookup must honor a currently open job that the owner manually verified within the configured 24-hour window.
+A previously submitted role can remain in the comparison database after EA closes or removes it. Recheck the official exact-ID listing on each new request and before commit. Keep errors or inconclusive results unknown, and create the job record only inside successful application submission.
 
 ## Next.js upgrade CLI assumes `npx` is a native executable on Windows
 

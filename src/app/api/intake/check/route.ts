@@ -1,87 +1,90 @@
-import { bodyRecord, identifier } from "@/app/api/_lib";
+import { bodyRecord, requiredString } from "@/app/api/_lib";
 import { checkEligibility } from "@/lib/domain/eligibility";
+import type { EligibilityAnswers, Job } from "@/lib/domain/types";
 import { normalizeCanonicalJobId } from "@/lib/domain/validation";
+import { checkEaListingAvailability } from "@/server/ea-listing-availability";
 import { getReferralRepository } from "@/server/supabase-repository";
 import { ApiError, fail, json, parseJson } from "@/server/http";
 
-function eligibilityAnswers(value: unknown) {
+function eligibilityAnswers(value: unknown): EligibilityAnswers {
   const record = bodyRecord(value);
-  const boolOrUnknown = (key: string): boolean | null => {
-    const answer = record[key];
-    if (answer === null || typeof answer === "boolean") return answer;
+  const keys = [
+    "previouslyApplied",
+    "previouslyReferred",
+    "knowsOwner",
+    "inListedLocation",
+  ];
+  if (
+    Object.keys(record).length !== keys.length ||
+    Object.keys(record).some((key) => !keys.includes(key)) ||
+    typeof record.knowsOwner !== "boolean" ||
+    keys
+      .filter((key) => key !== "knowsOwner")
+      .some((key) => record[key] !== null && typeof record[key] !== "boolean")
+  )
     throw new ApiError(
       400,
       "invalid_request",
-      `Enter a valid ${key} response.`,
-    );
-  };
-  if (typeof record.knowsOwner !== "boolean")
-    throw new ApiError(
-      400,
-      "invalid_request",
-      "Enter a valid knowsOwner response.",
+      "Answer each eligibility question first.",
     );
   return {
-    previouslyApplied: boolOrUnknown("previouslyApplied"),
-    previouslyReferred: boolOrUnknown("previouslyReferred"),
+    previouslyApplied: record.previouslyApplied as boolean | null,
+    previouslyReferred: record.previouslyReferred as boolean | null,
     knowsOwner: record.knowsOwner,
-    inListedLocation: boolOrUnknown("inListedLocation"),
+    inListedLocation: record.inListedLocation as boolean | null,
   };
 }
 
 export async function POST(request: Request) {
   try {
     const body = bodyRecord(await parseJson(request, 4_000));
-    const job =
-      "jobId" in body
-        ? await getReferralRepository().getJobById(
-            identifier(body.jobId, "job ID"),
-          )
-        : "canonicalJobId" in body
-          ? await (async () => {
-              const canonical = normalizeCanonicalJobId(
-                identifier(body.canonicalJobId, "EA job ID"),
-              );
-              if (!canonical)
-                throw new ApiError(
-                  400,
-                  "invalid_request",
-                  "Enter a numeric EA job ID or official EA careers job URL.",
-                );
-              return getReferralRepository().getJobByCanonicalJobId(canonical);
-            })()
-          : null;
-    if (!job)
-      throw new ApiError(404, "not_found", "This EA job was not found.");
-    if (job.status === "draft")
-      throw new ApiError(404, "not_found", "This EA job was not found.");
-    const answers = eligibilityAnswers(body.eligibility);
-    const repository = getReferralRepository();
-    const slot = await repository.getReferralSlot(job.id);
-    if (slot?.status === "confirmed" || job.status === "referred")
-      return json({ ok: true, available: false, reason: "already_referred" });
-    if (slot?.status === "reserved")
-      return json({ ok: true, available: false, reason: "temporarily_paused" });
-    if (job.availability === "closed" || job.status === "closed")
-      return json({ ok: true, available: false, reason: "job_closed" });
     if (
-      job.availability !== "open" ||
-      !job.availabilityCheckedAt ||
-      !Number.isFinite(Date.parse(job.availabilityCheckedAt)) ||
-      Date.now() - Date.parse(job.availabilityCheckedAt) > 24 * 60 * 60 * 1000
+      Object.keys(body).length !== 2 ||
+      !Object.hasOwn(body, "canonicalJobId") ||
+      !Object.hasOwn(body, "eligibility")
     )
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Send an EA job ID and eligibility answers.",
+      );
+    const submitted = requiredString(body, "canonicalJobId", 128);
+    const canonicalJobId = normalizeCanonicalJobId(submitted);
+    if (!canonicalJobId || !/^EA:\d{1,32}$/.test(canonicalJobId))
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Enter a numeric EA job ID or official EA Careers listing link.",
+      );
+    const answers = eligibilityAnswers(body.eligibility);
+    const availability = await checkEaListingAvailability(canonicalJobId);
+    if (availability.status !== "open" || !availability.listing)
       return json({
         ok: true,
         available: false,
-        reason: "job_availability_unknown",
+        reason: availability.status,
+        listing: availability.listing,
       });
-    if (job.status !== "open")
-      return json({ ok: true, available: false, reason: "intake_paused" });
-    const outcome = checkEligibility(job, answers);
+
+    const repository = getReferralRepository();
+    const job = await repository.getJobByCanonicalJobId(canonicalJobId);
+    if (job) {
+      const slot = await repository.getReferralSlot(job.id);
+      if (slot?.status === "confirmed")
+        return json({ ok: true, available: false, reason: "already_referred" });
+      if (slot?.status === "reserved")
+        return json({
+          ok: true,
+          available: false,
+          reason: "temporarily_paused",
+        });
+    }
+    const outcome = checkEligibility({ status: "open" } as Job, answers);
     return json({
       ok: true,
       available: outcome === "eligible",
       reason: outcome,
+      listing: availability.listing,
     });
   } catch (error) {
     return fail(error);

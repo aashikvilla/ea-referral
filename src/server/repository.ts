@@ -34,11 +34,22 @@ export type CandidateStatusSummary = {
 export type VerifiedApplicationInput = CreateApplicationInput & {
   resumeId: string;
   supportingFileIds?: string[];
+  listing: {
+    canonicalJobId: string;
+    title: string;
+    team: string;
+    location: string;
+    locations: string[];
+    employmentType: string;
+    officialUrl: string;
+    description: string;
+  };
 };
 
 export type ResumeRecordInput = {
   authUserId: string;
-  jobId: string;
+  jobId: string | null;
+  canonicalJobId?: string;
   storagePath: string;
   fileName: string;
   fileSize: number;
@@ -177,7 +188,7 @@ export interface ReferralRepository {
   ): Promise<CandidateStatusSummary[]>;
   recordFunnelEvent(
     event: FunnelEvent,
-    jobId: string,
+    jobId: string | null,
     candidateAuthUserId: string,
   ): Promise<void>;
   listNotificationOutbox(

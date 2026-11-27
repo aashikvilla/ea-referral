@@ -4,7 +4,7 @@
 
 **Audience:** Codex / implementing engineer. **Owner:** One EA employee using the application privately. **Product model:** Single-admin personal workflow, not a SaaS, ATS, or EA-owned product.
 
-> **Implementation directive:** Build only the behaviors stated here. Where an EA-specific option list, job-availability interface, or referral policy is not verified, create a configurable/manual fallback. Do not invent EA policy, automate EA submissions, read LinkedIn DMs, or auto-reject based on AI matching.
+> **Implementation directive:** The owner's November 27 product-direction correction supersedes conflicting requirements below. Check every candidate lookup against EA's current public Careers listing. Do not use a database job row, cached availability, or owner override as proof of an open listing. Create a job row only inside the successful transaction that saves a complete candidate request. Do not invent EA option lists or policy, automate EA submissions, read LinkedIn DMs, or auto-reject based on AI matching.
 
 ## 1. Executive summary
 
@@ -16,28 +16,28 @@ The owner receives many LinkedIn requests from people seeking referrals at Elect
 
 ## 2. Decisions and rationales (source of truth)
 
-| ID  | Decision                                                                                                            | Rationale / consequence                                                                                                             |
-| --- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| D01 | Single private admin, public intake links                                                                           | Tool exists solely for owner's personal workflow; avoid team roles and SaaS billing.                                                |
-| D02 | One **confirmed** referral per canonical job ID; one provisional reservation at a time                              | Matches owner's practice; avoids accidental second referral. Selected != referred.                                                  |
-| D03 | Filled referral slot immediately closes intake                                                                      | Do not collect resumes for a role owner cannot refer to; give fast redirect to another LinkedIn contact.                            |
-| D04 | Check internal slot first, external EA listing second                                                               | Cheapest and most reliable early exit; do not depend on fragile EA site access when already referred.                               |
-| D05 | Job site verification has OPEN/CLOSED/UNKNOWN, never infer CLOSED from HTTP errors                                  | Official careers site may be inaccessible to automation. Allow manually confirmed availability with timestamp.                      |
-| D06 | Prior application and prior referral should stop/flag intake per verified EA notice                                 | Recording shows stated ineligibility; maintain policy-configurable stop and manual override, never claim broader unverified policy. |
-| D07 | Do not ask 'actively looking for a job' in intake; in manual EA prep default to 'Yes' and show as owner-confirmable | A referral request already signals job interest; avoid redundant friction while preserving portal field mapping.                    |
-| D08 | Ask 'Are you in one of the locations listed for this job?', not country as proxy                                    | Directly matches the recorded EA form; candidate country is separate and needed for portal prep.                                    |
-| D09 | Relationship matches EA form options; if personally known, direct to owner                                          | Owner wants personally known people to contact them rather than complete public process.                                            |
-| D10 | Resume must expose distinct first name, last name, email, phone                                                     | Owner reports EA portal often fails to prepopulate these; request correction/reupload before review.                                |
-| D11 | Editable field confirmation does NOT by itself fix resume-readiness                                                 | Need the document itself to be machine readable; local parser success is not an EA guarantee.                                       |
-| D12 | 'Anything else you'd like to share?' optional reveal                                                                | Avoid overloading most applicants; offer optional evidence to those who want to provide it.                                         |
-| D13 | Optional explanation max **500 characters**; optional links and **multiple** files total <= **10 MB**               | Concise, useful context; bounded upload footprint. All extras can be skipped without penalty.                                       |
-| D14 | JD match percent is **evidence coverage heuristic**, not hire/referral probability                                  | Gives fast comparison while remaining auditable; no opaque AI rejection.                                                            |
-| D15 | Owner makes all decisions; AI only extracts/summarizes/compares                                                     | Keeps accountability and control with employee; unsupported AI claims marked unknown.                                               |
-| D16 | Candidate status page + email notifications, not LinkedIn messages                                                  | No inbox API dependency and no repeated check-in conversations.                                                                     |
-| D17 | Referral preparation is copyable data + downloadable resume + editable owner note                                   | Saves manual effort without automating EA portal.                                                                                   |
-| D18 | Owner explicitly marks 'Referral confirmed' only after portal success                                               | No false claims of referral success; triggers slot closure and notification preview.                                                |
-| D19 | Messages plain, warm, short, direct, first person                                                                   | Reflects owner's everyday writing style; avoid corporate/robotic copy.                                                              |
-| D20 | Track funnel and individual early exits                                                                             | Quantifies who visited, failed eligibility, reuploaded resumes, submitted, reviewed, and received updates.                          |
+| ID  | Decision                                                                                                            | Rationale / consequence                                                                                                               |
+| --- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| D01 | Single private admin, public intake links                                                                           | Tool exists solely for owner's personal workflow; avoid team roles and SaaS billing.                                                  |
+| D02 | One **confirmed** referral per canonical job ID; one provisional reservation at a time                              | Matches owner's practice; avoids accidental second referral. Selected != referred.                                                    |
+| D03 | Filled referral slot immediately closes intake                                                                      | Do not collect resumes for a role owner cannot refer to; give fast redirect to another LinkedIn contact.                              |
+| D04 | Check EA's current public listing first, then check a prior referral slot                                           | Database availability never proves that a role is currently listed; a confirmed/reserved slot still blocks a second request.          |
+| D05 | Job site verification has OPEN/CLOSED/UNKNOWN; only an exact current EA listing is OPEN                             | A confirmed zero-result search means not currently listed; blocks, timeouts, errors, and malformed pages remain UNKNOWN. No override. |
+| D06 | Prior application and prior referral should stop/flag intake per verified EA notice                                 | Recording shows stated ineligibility; maintain policy-configurable stop and manual override, never claim broader unverified policy.   |
+| D07 | Do not ask 'actively looking for a job' in intake; in manual EA prep default to 'Yes' and show as owner-confirmable | A referral request already signals job interest; avoid redundant friction while preserving portal field mapping.                      |
+| D08 | Ask 'Are you in one of the locations listed for this job?', not country as proxy                                    | Directly matches the recorded EA form; candidate country is separate and needed for portal prep.                                      |
+| D09 | Ask “How are we related?” using the owner's current approved choices; if personally known, direct to owner          | Describes the candidate-to-referrer connection without claiming EA has confirmed the option list.                                     |
+| D10 | Resume must expose distinct first name, last name, email, phone                                                     | Owner reports EA portal often fails to prepopulate these; request correction/reupload before review.                                  |
+| D11 | Editable field confirmation does NOT by itself fix resume-readiness                                                 | Need the document itself to be machine readable; local parser success is not an EA guarantee.                                         |
+| D12 | 'Anything else you'd like to share?' optional reveal                                                                | Avoid overloading most applicants; offer optional evidence to those who want to provide it.                                           |
+| D13 | Optional explanation max **500 characters**; optional links and **multiple** files total <= **10 MB**               | Concise, useful context; bounded upload footprint. All extras can be skipped without penalty.                                         |
+| D14 | JD match percent is **evidence coverage heuristic**, not hire/referral probability                                  | Gives fast comparison while remaining auditable; no opaque AI rejection.                                                              |
+| D15 | Owner makes all decisions; AI only extracts/summarizes/compares                                                     | Keeps accountability and control with employee; unsupported AI claims marked unknown.                                                 |
+| D16 | Candidate status page + email notifications, not LinkedIn messages                                                  | No inbox API dependency and no repeated check-in conversations.                                                                       |
+| D17 | Referral preparation is copyable data + downloadable resume + editable owner note                                   | Saves manual effort without automating EA portal.                                                                                     |
+| D18 | Owner explicitly marks 'Referral confirmed' only after portal success                                               | No false claims of referral success; triggers slot closure and notification preview.                                                  |
+| D19 | Messages plain, warm, short, direct, first person                                                                   | Reflects owner's everyday writing style; avoid corporate/robotic copy.                                                                |
+| D20 | Track aggregate funnel events without a job ID before submission                                                    | Preserve funnel counts while avoiding persistent job IDs or personal application data for abandoned and blocked intake.               |
 
 ## 3. Actors, permissions and boundaries
 
@@ -45,7 +45,7 @@ The owner receives many LinkedIn requests from people seeking referrals at Elect
 
 **Candidate:** applicant identity is verified via email magic link/OTP; may see own status, update a resume when specifically requested, and request data deletion. Do not require password-based account creation.
 
-**Owner/admin:** single allowlisted authenticated account; creates/edits jobs, verifies availability manually, sees candidate PII/resumes, compares evidence, selects/reserves a referral, manually completes EA referral externally, confirms outcome, previews/sends notifications, audits changes.
+**Owner/admin:** single allowlisted authenticated account; sees submitted candidates and their linked job details, compares evidence, selects/reserves a referral, manually completes EA referral externally, confirms outcome, previews/sends notifications, audits changes. Job records are not created from lookups or by an admin form.
 
 **Background workers:** extract documents, compare to JD, process emails/retries; never call EA referral submission or LinkedIn outbound APIs.
 
@@ -58,34 +58,35 @@ The owner receives many LinkedIn requests from people seeking referrals at Elect
 ```mermaid
 flowchart TD
   A[Open referral URL or paste EA job URL] --> B[Normalize job ID]
-  B --> C{Already referred / reserved in DB?}
-  C -->|Confirmed referred| D[Stop: already referred; suggest another EA employee on LinkedIn]
-  C -->|Reserved| E[Stop: intake temporarily paused]
-  C -->|Available| F{EA listing status?}
-  F -->|Closed confirmed| G[Stop: job not open; link to EA careers]
-  F -->|Unknown| H[Unable to verify; admin review or manual verified-open override]
-  F -->|Open confirmed| I[Eligibility quick checks]
-  H -->|Override approved| I
-  I --> J{Previously applied / already referred?}
-  J -->|Disqualifying per configured policy| K[Stop with concise explanation]
-  J -->|No| L{Personally know owner?}
-  L -->|Yes| M[Stop public form; message owner directly]
-  L -->|No| N[Required EA-related questions and contact]
-  N --> O[Resume upload and contact extraction]
-  O --> P{Name, email, phone readable?}
-  P -->|No| Q[Targeted feedback and reupload]
-  Q --> O
-  P -->|Yes| R[Optional: anything else to showcase?]
-  R --> S[Optional 500-char note, links, files <=10 MB]
-  S --> T[Review and submit]
-  T --> U[Atomic slot and duplicate recheck]
-  U -->|Still available| V[Save application, send verification/status link]
-  U -->|Slot closed| W[Explain change; do not create active application]
+  B --> C{Supported EA job ID or official URL?}
+  C -->|No| D[Explain format; do not query or write a job]
+  C -->|Yes| F{EA live listing status?}
+  F -->|Closed / no exact listing| G[Explain it may have closed; link to EA Careers]
+  F -->|Unknown / blocked| H[Explain inability to verify; Retry or EA Careers]
+  F -->|Open exact listing| I{Prior referral slot?}
+  I -->|Confirmed| J[Stop: already referred; suggest another EA employee on LinkedIn]
+  I -->|Reserved| E[Stop: intake temporarily paused]
+  I -->|No slot| L[Eligibility quick checks]
+  L --> M{Previously applied / already referred?}
+  M -->|Disqualifying per configured policy| K[Stop with concise explanation]
+  M -->|No| N{Personally know owner?}
+  N -->|Yes| O[Stop public form; message owner directly]
+  N -->|No| P[Required EA-related questions and contact]
+  P --> Q[Resume upload and contact extraction]
+  Q --> R{Name, email, phone readable?}
+  R -->|No| S[Targeted feedback and reupload]
+  S --> Q
+  R -->|Yes| T[Optional: anything else to showcase?]
+  T --> U[Optional 500-char note, links, files <=10 MB]
+  U --> V[Review and submit]
+  V --> W[Recheck live listing, slot, duplicate, resume and eligibility]
+  W -->|Any check fails| X[Explain change; no new application or job row]
+  W -->|All checks pass| Y[Create or reuse job and save application atomically]
 ```
 
 **General link:** candidate provides an official EA job URL/ID; a per-job link prepopulates it. Never require uploading a resume before availability and basic eligibility checks. Capture minimal anonymous funnel events before consent; avoid persistent personal data on blocked flows.
 
-**Handling UNKNOWN job availability:** by default, do not assert open/closed; offer an informational pending screen and an owner-verified override path. For preapproved job links, use manually verified status with configurable TTL. Do not silently block a candidate forever due to EA website errors.
+**Handling UNKNOWN job availability:** do not assert open or closed and do not allow intake. Offer Retry and the EA Careers portal. No manual availability override or preapproved link bypasses the live lookup.
 
 **Known person branch:** wording: 'We know each other! No need to fill this form. Just message me directly and I'll take a look.' This does not reserve a slot or promise referral. Still show 'already referred' first if applicable.
 
@@ -93,18 +94,17 @@ flowchart TD
 
 ```mermaid
 stateDiagram-v2
-  [*] --> draft
-  draft --> open: publish and verify
+  [*] --> open: accepted candidate submission creates job row
   open --> paused: manually pause / selected candidate reserves
   paused --> open: release reservation / resume intake
-  open --> closed_job: EA job confirmed closed
+  open --> closed_job: owner closes internal review
   paused --> referred: owner confirms EA submission
   open --> referred: owner confirms exceptional manual referral
   referred --> [*]
-  closed_job --> open: owner confirms reopened job
+  closed_job --> open: new live lookup and accepted candidate submission
 ```
 
-**Atomic invariants:** maximum one active reservation or confirmed referral per job; distinct jobs keyed by canonical EA identifier; final submission checks current slot state and availability version; closing a role and sending email are separate durable transactions.
+**Atomic invariants:** maximum one active reservation or confirmed referral per job; canonical EA ID is unique; no job row exists solely because someone looked up a role; final submission checks the live listing, duplicate application, and slot state, then creates or reuses the job and inserts the application in one transaction. Closing a role and sending email are separate durable transactions.
 
 ### 4.3 Application and messaging lifecycle
 
@@ -170,21 +170,21 @@ Candidate-visible statuses simplify this: Received, Action needed, Eligibility c
 
 Recording inspected: `Screen Recording 2026-10-23 at 10.23.04 PM.mov`, EA referral form sample for **Data Science Intern**. Fields with an asterisk visibly marked required in the recorded form are annotated below. **The recording is a sample, not a guarantee all future EA forms are identical.**
 
-| EA referral portal field                                       | Portal required in recording? | Candidate intake?               | Source / handling                                                                                                                                                                      |
-| -------------------------------------------------------------- | ----------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Candidate First Name                                           | Yes                           | Yes                             | Extract from resume; confirm; must also be extractable from revised resume                                                                                                             |
-| Candidate Last Name                                            | Yes                           | Yes                             | Extract and confirm; handle mononyms via manual exception rather than fabricating last name                                                                                            |
-| Candidate Email                                                | Yes                           | Yes                             | Extract, syntax validate, candidate verify by email                                                                                                                                    |
-| Candidate Mobile Phone Country Code                            | Not visibly marked            | Yes (phone contact)             | Parse international code or ask                                                                                                                                                        |
-| Candidate Phone Number                                         | Not visibly marked            | Yes by owner's readiness policy | Extract and confirm; require visible text in resume                                                                                                                                    |
-| Current Employer of Candidate                                  | Not visibly marked            | Conditional/optional            | Extract if available; allow confirm/edit for prep                                                                                                                                      |
-| Current Position Title of Candidate                            | Not visibly marked            | Conditional/optional            | Extract if available; allow confirm/edit for prep                                                                                                                                      |
-| Candidate Country                                              | Yes                           | Yes or confirm extracted        | Separate from 'located in job location' question                                                                                                                                       |
-| How did you initially hear about this opportunity?             | Yes                           | Yes                             | Match EA dropdown options, but only **EA's Public Career Page** was visibly confirmed. Other options must be configured from an updated capture, not invented.                         |
-| Is candidate in one of the locations listed for this position? | Yes                           | Yes                             | Exact Yes/No; display actual listed locations; if No, follow job-specific policy/flag instead of automatically assuming disqualification                                               |
-| Relationship to Candidate                                      | Yes                           | Yes                             | EA options observed/previously identified: Current EA Employee; Customer/Client; Family Member; Former Colleague; Friend; Other; Professional Network. Confirm list before hardcoding. |
-| Is candidate actively looking for a job?                       | Yes                           | **No**                          | No redundant intake question; prep shows Yes as presumed by request, owner verifies before copy                                                                                        |
-| Professional abilities and/or fit with EA                      | Not visibly marked            | **No mandatory essay**          | Draft from validated evidence and optional showcase; admin edits before manual portal submission                                                                                       |
+| EA referral portal field                                       | Portal required in recording? | Candidate intake?               | Source / handling                                                                                                                                              |
+| -------------------------------------------------------------- | ----------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Candidate First Name                                           | Yes                           | Yes                             | Extract from resume; confirm; must also be extractable from revised resume                                                                                     |
+| Candidate Last Name                                            | Yes                           | Yes                             | Extract and confirm; handle mononyms via manual exception rather than fabricating last name                                                                    |
+| Candidate Email                                                | Yes                           | Yes                             | Extract, syntax validate, candidate verify by email                                                                                                            |
+| Candidate Mobile Phone Country Code                            | Not visibly marked            | Yes (phone contact)             | Parse international code or ask                                                                                                                                |
+| Candidate Phone Number                                         | Not visibly marked            | Yes by owner's readiness policy | Extract and confirm; require visible text in resume                                                                                                            |
+| Current Employer of Candidate                                  | Not visibly marked            | Conditional/optional            | Extract if available; allow confirm/edit for prep                                                                                                              |
+| Current Position Title of Candidate                            | Not visibly marked            | Conditional/optional            | Extract if available; allow confirm/edit for prep                                                                                                              |
+| Candidate Country                                              | Yes                           | Yes or confirm extracted        | Separate from 'located in job location' question                                                                                                               |
+| How did you initially hear about this opportunity?             | Yes                           | Yes                             | Match EA dropdown options, but only **EA's Public Career Page** was visibly confirmed. Other options must be configured from an updated capture, not invented. |
+| Is candidate in one of the locations listed for this position? | Yes                           | Yes                             | Exact Yes/No; display actual listed locations; if No, follow job-specific policy/flag instead of automatically assuming disqualification                       |
+| Relationship to Candidate                                      | Yes                           | Yes                             | Keep the current seven choices as owner-approved product options; label the field “How are we related?” EA's exact current list remains unverified.            |
+| Is candidate actively looking for a job?                       | Yes                           | **No**                          | No redundant intake question; prep shows Yes as presumed by request, owner verifies before copy                                                                |
+| Professional abilities and/or fit with EA                      | Not visibly marked            | **No mandatory essay**          | Draft from validated evidence and optional showcase; admin edits before manual portal submission                                                               |
 
 **Additional intake-only fields:** official EA job URL or job ID; prior EA application for same role (Yes/No/Unsure), prior referral for same role (Yes/No/Unsure), knows owner directly (Yes/No), consent/acknowledgment, optional pitch, optional URLs, optional supporting files. Email and extracted identity are mandatory for status access. Do not ask candidate 'what country are you in' as substitute for EA location question; country still exists only because EA form asks for it.
 
@@ -448,7 +448,7 @@ Suggested (targets to validate, not guarantees): applicant basic intake <=2–3 
 ## 21. External dependencies and open verification items — do not fabricate
 
 1. **EA opportunity source dropdown:** only 'EA's Public Career Page' visibly confirmed in recording; capture full dropdown options or provide admin-configurable list.
-2. **Relationship dropdown:** seven options listed above were identified in earlier review, but should be rechecked against current live EA form before mapping rigidly.
+2. **Relationship dropdown:** retain the seven current product choices. The candidate-facing field is labeled “How are we related?” with a short hint; do not claim that EA's current form uses the exact same list unless verified.
 3. **EA policy:** sample notice says already-applied or already-referred same-role candidates ineligible; current detailed restrictions and exception rules must be confirmed. Job location answer behavior should likewise remain configurable.
 4. **Official EA open-job API:** no reliable general automated status endpoint verified; implement adapter + manual status, not silent scraping.
 5. **One referral per role:** owner's chosen practice; do not describe as confirmed EA-wide policy.

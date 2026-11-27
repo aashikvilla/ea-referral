@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     const user = await requireUser(request);
     const form = await boundedFormData(request, RESUME_MAX_BYTES);
     const repo = getReferralRepository();
-    const jobId = await verifyUploadIntake(form, repo);
+    const canonicalJobId = await verifyUploadIntake(form, repo);
     const value = form.get("file");
     if (
       !(value instanceof File) ||
@@ -58,9 +58,11 @@ export async function POST(request: Request) {
     const storagePath = `${user.id}/${id}/${fileName}`;
     await storePrivateObject(storagePath, bytes, doc.contentType);
     storedPath = storagePath;
+    const existingJob = await repo.getJobByCanonicalJobId(canonicalJobId);
     const record = await repo.createResume({
       authUserId: user.id,
-      jobId,
+      jobId: existingJob?.id ?? null,
+      canonicalJobId,
       storagePath,
       fileName,
       fileSize: bytes.byteLength,

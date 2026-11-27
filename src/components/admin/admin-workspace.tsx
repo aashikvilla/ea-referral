@@ -349,11 +349,6 @@ function Dashboard() {
         eyebrow="Owner workspace · Overview"
         title="A clearer view of every request."
         description="Review current referral requests, check job availability, and prepare careful manual referrals."
-        action={
-          <Link href="/admin/jobs/new" className={button}>
-            ＋ Add a job
-          </Link>
-        }
       />
       <Notice>
         Private owner workspace. Email sending is unavailable until a delivery
@@ -594,11 +589,6 @@ function Jobs() {
         eyebrow="Owner workspace · Jobs"
         title="Jobs and referral slots"
         description="Manage job details and availability evidence. A slot only closes after a manual confirmation."
-        action={
-          <Link href="/admin/jobs/new" className={button}>
-            ＋ Add a job
-          </Link>
-        }
       />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-[#728178]">
@@ -667,12 +657,7 @@ function Jobs() {
       {!filtered.length && (
         <Empty
           title="No matching roles"
-          text="Try a different search or add a job to the workspace."
-          action={
-            <Link href="/admin/jobs/new" className={secondary}>
-              Add a job
-            </Link>
-          }
+          text="Try a different search. Roles appear here after a candidate submits a complete request."
         />
       )}
     </>
@@ -2667,7 +2652,7 @@ export default function AdminWorkspace() {
   const { jobs, applications } = useWorkspace();
   const job = jobs.find((item) => item.id === id);
   if (section === "overview") return <Dashboard />;
-  if (section === "jobs" && id === "new") return <JobForm />;
+  if (section === "jobs" && id === "new") return <Jobs />;
   if (section === "jobs" && id && parts[3] === "edit")
     return <JobForm job={job} />;
   if (section === "jobs" && id) return <JobWorkspace jobId={id} />;

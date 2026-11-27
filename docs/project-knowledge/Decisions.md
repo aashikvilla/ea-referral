@@ -12,6 +12,10 @@ Evidence scoring and AI assessment are advisory only. The owner makes referral d
 
 Same-origin checks accept the configured `APP_ORIGIN` plus the exact host in Vercel's trusted `VERCEL_URL` system variable. Preview requests do not widen the allowlist to arbitrary `vercel.app` subdomains.
 
-## Respect fresh owner-verified job availability
+## Use EA Careers as the live availability source
 
-An open job manually confirmed by the owner within the 24-hour freshness window can proceed even if EA's public page cannot be parsed automatically. Stale or unknown availability remains blocked; an HTTP success or Apply link alone does not establish open status.
+Every new candidate lookup and final submission checks EA's exact public Careers search result and matching role page. A confirmed zero-result search means the role is not currently listed; timeouts, blocks, malformed pages, and mismatched IDs remain unknown. Database availability and owner-entered values cannot bypass this check.
+
+## Create job rows only with accepted applications
+
+Do not create or update a job row from a lookup or abandoned intake. After the candidate completes the form, one database transaction rechecks duplicate and slot state, then creates or refreshes the canonical job and inserts the application. Aggregate pre-submission funnel events have no job ID.

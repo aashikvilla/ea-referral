@@ -1,11 +1,10 @@
 import { requireUser } from "@/server/auth";
 import { bodyRecord } from "@/app/api/_lib";
-import type {
-  CreateApplicationInput,
-  EligibilityAnswers,
-  Relationship,
-} from "@/lib/domain/types";
+import type { EligibilityAnswers, Relationship } from "@/lib/domain/types";
+import type { VerifiedApplicationInput } from "@/server/repository";
 import { getReferralRepository } from "@/server/supabase-repository";
+import { normalizeCanonicalJobId } from "@/lib/domain/validation";
+import { checkEaListingAvailability } from "@/server/ea-listing-availability";
 import { SUPPORTING_TOTAL_MAX_BYTES } from "@/server/files/contracts";
 import {
   ApiError,
@@ -166,7 +165,7 @@ export async function POST(request: Request) {
     onlyKeys(
       payload,
       [
-        "jobId",
+        "canonicalJobId",
         "candidate",
         "eligibility",
         "relationship",
@@ -175,17 +174,35 @@ export async function POST(request: Request) {
       ],
       "Application",
     );
-    const jobId = payload.jobId;
-    if (typeof jobId !== "string" || !UUID.test(jobId))
+    const canonicalJobId =
+      typeof payload.canonicalJobId === "string"
+        ? normalizeCanonicalJobId(payload.canonicalJobId)
+        : null;
+    if (!canonicalJobId || !/^EA:\d{1,32}$/.test(canonicalJobId))
       throw new ApiError(400, "invalid_request", "Choose a valid EA job.");
     const repo = getReferralRepository();
-
-    const existing = await repo.getApplicationForCandidateJob(jobId, user.id);
-    if (existing)
-      return json(
-        { ok: true, applicationId: existing.id, existing: true },
-        200,
+    const live = await checkEaListingAvailability(canonicalJobId);
+    if (live.status !== "open" || !live.listing)
+      throw new ApiError(
+        409,
+        "conflict",
+        live.status === "closed"
+          ? "This EA role may have closed or been removed. Check EA Careers before submitting."
+          : "The current EA listing could not be confirmed. Retry or visit EA Careers.",
       );
+
+    const knownJob = await repo.getJobByCanonicalJobId(canonicalJobId);
+    if (knownJob) {
+      const existing = await repo.getApplicationForCandidateJob(
+        knownJob.id,
+        user.id,
+      );
+      if (existing)
+        return json(
+          { ok: true, applicationId: existing.id, existing: true },
+          200,
+        );
+    }
 
     const candidate = bodyRecord(payload.candidate);
     onlyKeys(
@@ -260,30 +277,18 @@ export async function POST(request: Request) {
         "A verified resume upload is required.",
       );
 
-    const [job, slot, resume, supporting] = await Promise.all([
-      repo.getJobById(jobId),
-      repo.getReferralSlot(jobId),
+    const [slot, resume, supporting] = await Promise.all([
+      knownJob ? repo.getReferralSlot(knownJob.id) : Promise.resolve(null),
       repo.getResumeForOwner(resumeId, user.id),
       repo.getStagedSupportFilesForOwner(supportingFileIds, user.id),
     ]);
-    if (!job)
-      throw new ApiError(
-        404,
-        "not_found",
-        "The selected EA job was not found.",
-      );
-    const availabilityCheckedAt = Date.parse(job.availabilityCheckedAt ?? "");
-    if (
-      slot ||
-      job.status !== "open" ||
-      job.availability !== "open" ||
-      !Number.isFinite(availabilityCheckedAt) ||
-      Date.now() - availabilityCheckedAt > 24 * 60 * 60 * 1000
-    )
+    if (slot)
       throw new ApiError(
         409,
         "conflict",
-        "Intake is no longer available for this EA job.",
+        slot.status === "confirmed"
+          ? "A referral has already been completed for this EA role."
+          : "A referral is being prepared for this EA role.",
       );
     const documentFieldsReady = [
       "firstName",
@@ -293,7 +298,7 @@ export async function POST(request: Request) {
     ].every((field) => resume?.parsedFields[field] === true);
     if (
       !resume ||
-      resume.jobId !== jobId ||
+      (resume.jobId !== null && resume.jobId !== knownJob?.id) ||
       resume.scanStatus !== "clean" ||
       resume.parserStatus !== "ready" ||
       !documentFieldsReady
@@ -320,8 +325,9 @@ export async function POST(request: Request) {
         "Optional supporting files must total no more than 10 MiB.",
       );
 
-    const input: CreateApplicationInput = {
-      jobId,
+    const input: VerifiedApplicationInput = {
+      jobId: canonicalJobId,
+      listing: live.listing,
       candidate: {
         firstName,
         lastName,
@@ -334,12 +340,14 @@ export async function POST(request: Request) {
       },
       relationship,
       eligibility,
+      resumeId,
+      supportingFileIds,
       resume: {
         fileName: resume.fileName,
         fileSize: resume.fileSize,
         fileType: resume.contentType,
         fields:
-          resume.parsedFields as CreateApplicationInput["resume"]["fields"],
+          resume.parsedFields as VerifiedApplicationInput["resume"]["fields"],
       },
       showcase: {
         note,

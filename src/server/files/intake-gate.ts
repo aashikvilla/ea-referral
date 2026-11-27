@@ -1,16 +1,19 @@
 import "server-only";
 import { ApiError } from "@/server/http";
 import type { ReferralRepository } from "@/server/repository";
-
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { normalizeCanonicalJobId } from "@/lib/domain/validation";
+import { checkEaListingAvailability } from "@/server/ea-listing-availability";
 
 export async function verifyUploadIntake(
   form: FormData,
   repository: ReferralRepository,
 ): Promise<string> {
-  const jobId = form.get("jobId");
-  if (typeof jobId !== "string" || !UUID.test(jobId))
+  const submittedJobId = form.get("canonicalJobId");
+  const canonicalJobId =
+    typeof submittedJobId === "string"
+      ? normalizeCanonicalJobId(submittedJobId)
+      : null;
+  if (!canonicalJobId || !/^EA:\d{1,32}$/.test(canonicalJobId))
     throw new ApiError(
       400,
       "invalid_request",
@@ -75,24 +78,22 @@ export async function verifyUploadIntake(
       "This request cannot continue through public intake.",
     );
 
-  const [job, slot] = await Promise.all([
-    repository.getJobById(jobId),
-    repository.getReferralSlot(jobId),
-  ]);
-  if (!job)
-    throw new ApiError(404, "not_found", "The selected EA role was not found.");
-  const checkedAt = Date.parse(job.availabilityCheckedAt ?? "");
-  if (
-    slot ||
-    job.status !== "open" ||
-    job.availability !== "open" ||
-    !Number.isFinite(checkedAt) ||
-    Date.now() - checkedAt > 24 * 60 * 60 * 1000
-  )
+  const live = await checkEaListingAvailability(canonicalJobId);
+  if (live.status !== "open" || !live.listing)
     throw new ApiError(
       409,
       "conflict",
-      "This EA role is not accepting uploads right now.",
+      live.status === "closed"
+        ? "This EA role is no longer listed. Check EA Careers and try another current role."
+        : "The current EA listing could not be confirmed. Retry or visit EA Careers.",
     );
-  return jobId;
+  const job = await repository.getJobByCanonicalJobId(canonicalJobId);
+  const slot = job ? await repository.getReferralSlot(job.id) : null;
+  if (slot)
+    throw new ApiError(
+      409,
+      "conflict",
+      "A referral slot is already reserved for this role.",
+    );
+  return canonicalJobId;
 }

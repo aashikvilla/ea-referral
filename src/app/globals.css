@@ -66,82 +66,29 @@ textarea {
 }
 
 .guide-card--stacked {
-  display: flex;
-  flex-direction: column;
+  display: block;
 }
 
 .guide-card--compact {
-  display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr);
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem;
+  display: block;
 }
 
 .guide-card--hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 17rem;
-  align-items: end;
-  min-height: 20rem;
-  padding: 0 1.5rem 1.5rem;
+  padding: 1.75rem;
   background: linear-gradient(135deg, #eef8ff 0%, #deeffc 64%, #d5e8fb 100%);
 }
 
-.guide-card__art {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  background: linear-gradient(145deg, #eaf5ff 0%, #dbeafa 100%);
-}
-
-.guide-card--stacked .guide-card__art {
-  height: 12rem;
-}
-
-.guide-card--compact .guide-card__art {
-  width: 7rem;
-  height: 7rem;
-  border-radius: 1.15rem;
-}
-
-.guide-card--hero .guide-card__art {
-  grid-column: 2;
-  grid-row: 1;
-  height: 20rem;
-  margin-right: -1.5rem;
-  background: transparent;
-}
-
-.guide-card__art > .guide-card__character {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  border-radius: inherit;
-}
-
 .guide-card__copy {
-  position: relative;
-  z-index: 2;
   padding: 1.25rem 1.4rem 1.4rem;
 }
 
 .guide-card--compact .guide-card__copy {
   min-width: 0;
-  padding: 0.5rem 0.25rem 0.5rem 0;
+  padding: 1rem;
 }
 
 .guide-card--hero .guide-card__copy {
-  grid-column: 1;
-  grid-row: 1;
-  align-self: center;
-  padding: 1rem 0 1.25rem;
-}
-
-.guide-card--hero .guide-card__eyebrow,
-.guide-card--hero .guide-card__label {
-  display: none;
+  padding: 0;
 }
 
 .guide-card__eyebrow,
@@ -209,23 +156,11 @@ textarea {
 
 @media (max-width: 640px) {
   .guide-card--hero {
-    display: flex;
-    min-height: 0;
-    padding: 0;
-    flex-direction: column;
-  }
-
-  .guide-card--hero .guide-card__art {
-    order: 0;
-    width: 100%;
-    height: clamp(14rem, 67vw, 17rem);
-    margin: 0;
-    border-radius: 1.5rem 1.5rem 0 0;
+    padding: 1.25rem;
   }
 
   .guide-card--hero .guide-card__copy {
-    order: 1;
-    padding: 1rem 1.2rem 1.2rem;
+    padding: 0;
   }
 
   .guide-card--hero .guide-card__title {

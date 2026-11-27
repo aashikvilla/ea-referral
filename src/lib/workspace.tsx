@@ -45,7 +45,6 @@ type SessionPayload = {
   isAdmin: boolean;
 };
 type WorkspacePayload = WorkspaceData & { slots?: ReferralSlot[] };
-type JobsPayload = { jobs: Job[]; slots?: ReferralSlot[] };
 type WorkspaceStore = {
   getSnapshot(): WorkspaceSnapshot;
   getServerSnapshot(): WorkspaceSnapshot;
@@ -122,19 +121,6 @@ async function readJson<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-function publicSlots(jobs: Job[]): ReferralSlot[] {
-  return jobs.map((job) => ({
-    jobId: job.id,
-    status:
-      job.status === "referred"
-        ? "confirmed"
-        : job.status === "paused"
-          ? "reserved"
-          : "available",
-    updatedAt: job.updatedAt,
-  }));
-}
-
 function createWorkspaceStore(): WorkspaceStore {
   const initial: WorkspaceSnapshot = {
     data: emptyData(),
@@ -197,20 +183,11 @@ function createWorkspaceStore(): WorkspaceStore {
           error: null,
         }));
       } else {
-        const response = await fetch("/api/jobs", {
-          cache: "no-store",
-          credentials: "same-origin",
-        });
-        const payload = await readJson<JobsPayload>(response);
-        if (!Array.isArray(payload.jobs))
-          throw new Error(
-            "The public job service returned an invalid response.",
-          );
         if (requestId !== requestVersion) return false;
         publish((current) => ({
           ...current,
-          data: { ...emptyData(), jobs: payload.jobs },
-          slots: payload.slots ?? publicSlots(payload.jobs),
+          data: emptyData(),
+          slots: [],
           session: verifiedSession,
           error: null,
         }));

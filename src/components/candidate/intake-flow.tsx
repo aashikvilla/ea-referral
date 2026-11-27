@@ -10,6 +10,7 @@ import {
 import Link from "next/link";
 import { useWorkspace } from "@/lib/workspace";
 import type { EligibilityAnswers, Job, Relationship } from "@/lib/domain/types";
+import { normalizeCanonicalJobId } from "@/lib/domain/validation";
 import {
   CandidateGuide,
   type GuideMood,
@@ -44,16 +45,23 @@ const relationshipOptions = [
 ] as const;
 
 export function IntakeFlow({ jobId }: { jobId: string }) {
-  const {
-    jobs,
-    slots,
-    session,
-    loading,
-    error: workspaceError,
-  } = useWorkspace();
-  const job = jobs.find(
-    (item) => item.id === jobId || item.canonicalJobId === jobId,
+  const { session, loading, error: workspaceError } = useWorkspace();
+  const canonicalJobId = normalizeCanonicalJobId(jobId);
+  const [listingLoading, setListingLoading] = useState(Boolean(canonicalJobId));
+  const [listingError, setListingError] = useState(
+    canonicalJobId ? "" : "Enter a valid EA job ID or official Careers link.",
   );
+  const [listing, setListing] = useState<{
+    title: string;
+    team: string;
+    location: string;
+    locations: string[];
+    employmentType: string;
+    officialUrl: string;
+    description: string;
+    status: "open" | "closed" | "unknown";
+    referralState: "available" | "reserved" | "confirmed";
+  } | null>(null);
   const [step, setStep] = useState<Step>("eligibility");
   const [error, setError] = useState("");
   const [submittedId, setSubmittedId] = useState("");
@@ -98,14 +106,81 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
   const heardFrom = "Personal referral link · source details are not collected";
 
   useEffect(() => {
-    if (!session?.user?.id || !job) return;
+    let active = true;
+    if (!canonicalJobId) return;
+    void fetch("/api/jobs/availability", {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ canonicalJobId }),
+    })
+      .then(async (response) => {
+        const value = await response.json();
+        if (!response.ok || value?.canonicalJobId !== canonicalJobId)
+          throw new Error("The current EA listing could not be confirmed.");
+        if (!active) return;
+        if (value.status !== "open" || !value.listing) {
+          setListingError(
+            value.status === "closed"
+              ? "This role may have closed or been removed from EA Careers. Check the portal and try another current listing."
+              : "I couldn’t confirm that this role is currently listed. Retry or visit EA Careers.",
+          );
+          return;
+        }
+        setListing({
+          ...value.listing,
+          status: value.status,
+          referralState: value.referralState,
+        });
+      })
+      .catch((cause: unknown) => {
+        if (active)
+          setListingError(
+            cause instanceof Error
+              ? cause.message
+              : "The current EA listing could not be confirmed.",
+          );
+      })
+      .finally(() => {
+        if (active) setListingLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canonicalJobId]);
+
+  const job =
+    listing && canonicalJobId
+      ? ({
+          id: canonicalJobId,
+          canonicalJobId,
+          title: listing.title,
+          team: listing.team,
+          location: listing.location,
+          locations: listing.locations,
+          employmentType: listing.employmentType,
+          officialUrl: listing.officialUrl,
+          description: listing.description,
+          status: "open",
+          availability: "open",
+          availabilityCheckedAt: new Date().toISOString(),
+          availabilitySource: "official",
+          availabilityReason: "active_listing",
+          createdAt: "",
+          updatedAt: "",
+        } as Job)
+      : null;
+
+  useEffect(() => {
+    if (!listing || !session?.user?.id) return;
     void fetch("/api/analytics/intake", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
-      body: JSON.stringify({ jobId: job.id, event: "candidate_role_view" }),
+      body: JSON.stringify({ event: "candidate_role_view" }),
     }).catch(() => undefined);
-  }, [job, session?.user?.id]);
+  }, [listing, session?.user?.id]);
 
   const totalExtras = extraFiles.reduce((sum, file) => sum + file.size, 0);
   if (loading)
@@ -164,6 +239,22 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         </section>
       </CandidateShell>
     );
+  if (listingLoading)
+    return (
+      <CandidateShell>
+        <section
+          className="mx-auto max-w-3xl px-5 py-16 sm:px-8"
+          aria-busy="true"
+        >
+          <CandidateGuide
+            mood="checking"
+            layout="compact"
+            title="Checking EA Careers."
+            message="I’m confirming that this role is still listed before continuing."
+          />
+        </section>
+      </CandidateShell>
+    );
   if (!job)
     return (
       <CandidateShell>
@@ -173,8 +264,8 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
             I can’t check that role right now.
           </h1>
           <p className="mt-4 text-[#526174]">
-            Requests aren’t available yet. Please try again later. No request
-            has been created.
+            {listingError ||
+              "Requests aren’t available yet. Please try again later. No request has been created."}
           </p>
           <Link
             className="mt-7 inline-flex rounded-full bg-[#142b4b] px-5 py-3 text-sm font-semibold text-white"
@@ -182,20 +273,27 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
           >
             Back home
           </Link>
+          <a
+            className="mt-4 inline-flex min-h-11 items-center text-sm font-semibold text-[#2456c7] underline underline-offset-4"
+            href="https://jobs.ea.com/en_US/careers"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open EA Careers
+          </a>
         </div>
       </CandidateShell>
     );
 
-  const slot = slots.find((item) => item.jobId === job.id);
-  const slotClosed =
-    job.status === "referred" ||
-    job.status === "closed" ||
-    job.status === "paused" ||
-    slot?.status === "reserved" ||
-    slot?.status === "confirmed";
-  const unknown = step === "eligibility" && job.availability === "unknown";
-  const stopAtStart =
-    step === "eligibility" && (slotClosed || job.availability === "closed");
+  const slot =
+    listing?.referralState === "confirmed"
+      ? { jobId: job.id, status: "confirmed" as const, updatedAt: "" }
+      : listing?.referralState === "reserved"
+        ? { jobId: job.id, status: "reserved" as const, updatedAt: "" }
+        : null;
+  const slotClosed = Boolean(slot);
+  const unknown = false;
+  const stopAtStart = step === "eligibility" && slotClosed;
   const stepIndex = [
     "eligibility",
     "details",
@@ -295,7 +393,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     setUploading(true);
     const form = new FormData();
     form.set("file", file);
-    form.set("jobId", job?.id ?? jobId);
+    form.set("canonicalJobId", canonicalJobId ?? jobId);
     form.set("eligibility", JSON.stringify(answers));
     void fetch("/api/uploads/resume", { method: "POST", body: form })
       .then(async (response) => {
@@ -353,7 +451,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         chosen.map(async (file, index) => {
           const form = new FormData();
           form.set("file", file);
-          form.set("jobId", job?.id ?? jobId);
+          form.set("canonicalJobId", canonicalJobId ?? jobId);
           form.set("eligibility", JSON.stringify(answers));
           const response = await fetch("/api/uploads/supporting", {
             method: "POST",
@@ -405,7 +503,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
-      body: JSON.stringify({ jobId: job.id, event: "intake_started" }),
+      body: JSON.stringify({ event: "intake_started" }),
     }).catch(() => undefined);
     if (answers.previouslyReferred) {
       setStopReason("already_referred");
@@ -440,7 +538,6 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({
-        jobId: job.id,
         event: "quick_checks_passed",
         eligibility: answers,
       }),
@@ -517,7 +614,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          jobId: job?.id ?? jobId,
+          canonicalJobId: canonicalJobId ?? jobId,
           candidate: {
             ...candidate,
             email: session?.user?.email ?? candidate.email,
@@ -1187,7 +1284,10 @@ function DetailsStep({
             autoComplete="country-name"
           />
         </Field>
-        <Field label="Relationship to me">
+        <Field
+          label="How are we related?"
+          hint="Choose the option that best describes your connection to the employee who shared this referral link."
+        >
           <select
             className={inputClass}
             value={candidate.relationship}

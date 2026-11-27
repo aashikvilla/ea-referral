@@ -2,55 +2,40 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import {
-  CandidateGuide,
-  type GuideMood,
-} from "@/components/candidate/candidate-guide";
 import { JobLookup } from "@/components/candidate/job-lookup";
 
-const welcomeMessage =
-  "Thanks for stopping by. Need a referral or checking your request?";
-
 export function ReferralHome() {
-  const [guideState, setGuideState] = useState<{
-    mood: GuideMood;
-    message: string;
-  }>({ mood: "welcome", message: welcomeMessage });
   const [showRoleLookup, setShowRoleLookup] = useState(false);
 
   return (
-    <section className="mx-auto grid max-w-6xl gap-5 px-5 pt-2 pb-8 sm:px-8 lg:min-h-[min(760px,calc(100svh-84px))] lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:gap-10 lg:py-8">
-      <CandidateGuide
-        mood={guideState.mood}
-        layout="hero"
-        headingLevel="h1"
-        title="Hey, I’m Aashik."
-        message={guideState.message}
-      />
+    <section className="mx-auto grid max-w-4xl gap-5 px-5 pt-5 pb-10 sm:px-8 sm:pt-10">
+      <header className="rounded-[1.6rem] bg-gradient-to-br from-[#eef8ff] via-[#e5f2ff] to-[#dcecff] p-6 sm:p-9">
+        <p className="text-xs font-bold tracking-[0.14em] text-[#5680b4] uppercase">
+          Personal EA referral support
+        </p>
+        <h1 className="mt-3 font-serif text-4xl leading-tight text-[#142b4b] sm:text-5xl">
+          Request a referral.
+        </h1>
+        <p className="mt-4 max-w-2xl text-sm leading-6 text-[#526174] sm:text-base sm:leading-7">
+          Enter a job ID from EA Careers. I’ll check the current listing before
+          asking for any personal details.
+        </p>
+      </header>
 
-      <div className="grid gap-3 sm:gap-4">
+      <div className="grid gap-3 sm:grid-cols-2">
         <button
           type="button"
           aria-expanded={showRoleLookup}
           aria-controls="role-lookup-panel"
-          onClick={() => {
-            const next = !showRoleLookup;
-            setShowRoleLookup(next);
-            setGuideState(
-              next
-                ? {
-                    mood: "pointing",
-                    message: "Paste an EA Careers listing or enter the job ID.",
-                  }
-                : { mood: "welcome", message: welcomeMessage },
-            );
-          }}
-          className="group flex min-h-20 items-center justify-between gap-4 rounded-[1.6rem] bg-[#2456c7] px-5 py-4 text-left text-white shadow-[0_12px_25px_-18px_rgba(36,86,199,0.85)] transition hover:bg-[#1b46aa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] sm:px-6"
+          onClick={() => setShowRoleLookup((open) => !open)}
+          className="group flex min-h-16 items-center justify-between gap-4 rounded-2xl bg-[#2456c7] px-5 py-4 text-left text-white transition hover:bg-[#1b46aa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] sm:px-6"
         >
-          <span className="text-base font-semibold">I need a referral</span>
+          <span className="text-base font-semibold">
+            {showRoleLookup ? "Enter an EA job ID" : "Request a referral"}
+          </span>
           <span
             aria-hidden="true"
-            className="grid size-10 shrink-0 place-items-center rounded-full bg-white/15 text-lg transition group-hover:translate-x-0.5"
+            className="grid size-10 shrink-0 place-items-center rounded-full bg-white/15 text-lg"
           >
             {showRoleLookup ? "−" : "→"}
           </span>
@@ -58,12 +43,10 @@ export function ReferralHome() {
 
         <Link
           href="/status"
-          className="group flex min-h-20 items-center justify-between gap-4 rounded-[1.6rem] border border-[#d9e4f0] bg-[#f2f8ff] px-5 py-4 transition hover:border-[#a9c4e2] hover:bg-[#eaf4ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] sm:px-6"
+          className="group flex min-h-16 items-center justify-between gap-4 rounded-2xl border border-[#d9e4f0] bg-[#f2f8ff] px-5 py-4 transition hover:border-[#a9c4e2] hover:bg-[#eaf4ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] sm:px-6"
         >
-          <span>
-            <span className="block text-xs font-bold tracking-[0.14em] text-[#5680b4] uppercase">
-              I’m checking my request
-            </span>
+          <span className="text-base font-semibold text-[#1b3b61]">
+            Check referral status
           </span>
           <span
             aria-hidden="true"
@@ -72,20 +55,25 @@ export function ReferralHome() {
             →
           </span>
         </Link>
-
-        {showRoleLookup && (
-          <div
-            id="role-lookup-panel"
-            className="rounded-[1.6rem] border border-[#d9e4f0] bg-white p-4 shadow-[0_18px_54px_-44px_rgba(18,48,84,0.35)] sm:p-5"
-          >
-            <JobLookup
-              onGuideUpdate={(mood, message) =>
-                setGuideState({ mood, message })
-              }
-            />
-          </div>
-        )}
       </div>
+
+      {showRoleLookup && (
+        <div
+          id="role-lookup-panel"
+          className="rounded-2xl border border-[#d9e4f0] bg-white p-4 sm:p-5"
+        >
+          <JobLookup />
+        </div>
+      )}
+
+      <a
+        href="https://jobs.ea.com/en_US/careers"
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-[#2456c7] underline underline-offset-4"
+      >
+        Browse EA Careers ↗
+      </a>
     </section>
   );
 }

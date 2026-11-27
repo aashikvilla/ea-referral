@@ -31,6 +31,29 @@ function configure(mode = "connected") {
   process.env.APP_ORIGIN = "https://referral.example.invalid";
 }
 
+function officialEaFixture(url, init = {}) {
+  const parsed = new URL(String(url));
+  if (parsed.hostname !== "jobs.ea.com") return null;
+  if (parsed.pathname === "/en_US/careers/SearchJobs" && init.method === "POST")
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: "/en_US/careers/SearchJobs/508741?listFilterMode=1",
+      },
+    });
+  if (parsed.pathname === "/en_US/careers/SearchJobs/508741")
+    return new Response(
+      '<html><div class="list-controls__text__legend" aria-label="1 results"></div><article class="article--result"><a href="https://jobs.ea.com/en_US/careers/JobDetail/Gameplay-Engineer/508741">Gameplay Engineer</a><span class="list-item-location">Vancouver, BC</span><span class="list-item-id">Role ID 508741</span><span class="list-item-workerType">Full time</span><span class="list-item-department">EA SPORTS</span></article></html>',
+      { headers: { "content-type": "text/html" } },
+    );
+  if (parsed.pathname === "/en_US/careers/JobDetail/Gameplay-Engineer/508741")
+    return new Response(
+      '<html><head><meta property="og:title" content="Gameplay Engineer"><meta property="og:url" content="https://jobs.ea.com/en_US/careers/JobDetail/Gameplay-Engineer/508741"></head><body><article class="article--details"><div class="article__content__view__field field--locations"><div class="article__content__view__field__value">Vancouver, BC</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Role ID</div><div class="article__content__view__field__value">508741</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Worker Type</div><div class="article__content__view__field__value">Full time</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Studio/Department</div><div class="article__content__view__field__value">EA SPORTS</div></div><div>Gameplay Engineer description</div></article></body></html>',
+      { headers: { "content-type": "text/html" } },
+    );
+  throw new Error(`Unexpected official EA request: ${parsed.href}`);
+}
+
 function fakeAuthFetch(id = ADMIN_ID) {
   const calls = [];
   globalThis.fetch = async (input, init = {}) => {
@@ -160,23 +183,6 @@ test("connected workspace funnel metrics count unique candidate-role keys for 30
 
 test("intake analytics only records eligible, verified candidate-role events", async () => {
   configure();
-  const jobId = "00000000-0000-4000-8000-000000000010";
-  const jobRow = {
-    id: jobId,
-    canonical_job_id: "EA:508741",
-    title: "Gameplay Engineer",
-    team: "EA SPORTS",
-    location: "Vancouver, BC",
-    locations: ["Vancouver, BC"],
-    employment_type: "Full time",
-    official_url: "https://jobs.ea.com/en_US/careers/JobDetail/508741",
-    description: "Build game features.",
-    status: "open",
-    availability: "open",
-    availability_checked_at: new Date().toISOString(),
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
   const inserted = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
@@ -186,8 +192,6 @@ test("intake analytics only records eligible, verified candidate-role events", a
         email: "candidate@example.invalid",
         email_confirmed_at: "2026-10-24T00:00:00.000Z",
       });
-    if (url.includes("ea_referral_jobs?")) return Response.json([jobRow]);
-    if (url.includes("ea_referral_slots?")) return Response.json([]);
     if (url.includes("ea_referral_events?select=id")) return Response.json([]);
     if (url.endsWith("/ea_referral_events") && init.method === "POST") {
       inserted.push(JSON.parse(init.body));
@@ -205,7 +209,6 @@ test("intake analytics only records eligible, verified candidate-role events", a
         authorization: "Bearer signed.jwt.token",
       },
       body: JSON.stringify({
-        jobId,
         event: "quick_checks_passed",
         eligibility: {
           previouslyApplied: true,
@@ -227,13 +230,13 @@ test("intake analytics only records eligible, verified candidate-role events", a
         origin: "https://referral.example.invalid",
         authorization: "Bearer signed.jwt.token",
       },
-      body: JSON.stringify({ jobId, event: "candidate_role_view" }),
+      body: JSON.stringify({ event: "candidate_role_view" }),
     }),
   );
   assert.equal(accepted.status, 200);
   assert.equal(inserted.length, 1);
   assert.equal(inserted[0].kind, "candidate_role_view");
-  assert.equal(inserted[0].job_id, jobId);
+  assert.equal(inserted[0].job_id, null);
   assert.match(inserted[0].session_key, /^[a-f0-9]{64}$/);
   assert.equal(JSON.stringify(inserted[0]).includes(OTHER_ID), false);
 });
@@ -394,7 +397,7 @@ test("job request validation accepts canonical EA details and rejects URL lookal
   );
 });
 
-test("admin job API checks owner before mutation and validates payload before repository access", async () => {
+test("admin job creation is disabled because roles are created with complete candidate submissions", async () => {
   configure();
   let requests = 0;
   globalThis.fetch = async (input) => {
@@ -405,7 +408,7 @@ test("admin job API checks owner before mutation and validates payload before re
         email: "owner@example.invalid",
         email_confirmed_at: "2026-10-24T00:00:00.000Z",
       });
-    throw new Error("Repository should not be reached for invalid job input");
+    throw new Error("Job creation must not call the repository");
   };
   const request = new Request(
     "https://referral.example.invalid/api/admin/jobs",
@@ -416,12 +419,12 @@ test("admin job API checks owner before mutation and validates payload before re
         "content-type": "application/json",
         authorization: "Bearer signed.jwt.token",
       },
-      body: JSON.stringify({ canonicalJobId: "bad-id" }),
+      body: JSON.stringify({ canonicalJobId: "EA:508741" }),
     },
   );
   const response = await createJob(request);
-  assert.equal(response.status, 400);
-  assert.equal((await response.clone().json()).ok, false);
+  assert.equal(response.status, 404);
+  assert.equal((await response.clone().json()).code, "not_found");
   assert.equal(requests, 1);
 
   requests = 0;
@@ -447,12 +450,30 @@ test("admin job API checks owner before mutation and validates payload before re
 test("connected candidate submission accepts a verified resume and persists only through the submission RPC", async () => {
   configure();
   const candidateId = "00000000-0000-4000-8000-000000000003";
-  const jobId = "00000000-0000-4000-8000-000000000010";
+  const canonicalJobId = "EA:508741";
   const resumeId = "00000000-0000-4000-8000-000000000011";
   const calls = [];
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     calls.push(url);
+    if (url.startsWith("https://jobs.ea.com/en_US/careers/SearchJobs")) {
+      if (init.method === "POST")
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: "/en_US/careers/SearchJobs/508741?listFilterMode=1",
+          },
+        });
+      return new Response(
+        '<html><div class="list-controls__text__legend" aria-label="1 results"></div><article class="article--result"><a href="https://jobs.ea.com/en_US/careers/JobDetail/Gameplay-Engineer/508741">Gameplay Engineer</a><span class="list-item-location">Vancouver, BC</span><span class="list-item-id">Role ID 508741</span><span class="list-item-workerType">Full time</span><span class="list-item-department">EA SPORTS</span></article></html>',
+        { headers: { "content-type": "text/html" } },
+      );
+    }
+    if (url.startsWith("https://jobs.ea.com/en_US/careers/JobDetail/"))
+      return new Response(
+        '<html><head><meta property="og:title" content="Gameplay Engineer"><meta property="og:url" content="https://jobs.ea.com/en_US/careers/JobDetail/Gameplay-Engineer/508741"></head><body><article class="article--details"><div class="article__content__view__field field--locations"><div class="article__content__view__field__value">Vancouver, BC</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Role ID</div><div class="article__content__view__field__value">508741</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Worker Type</div><div class="article__content__view__field__value">Full time</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Studio/Department</div><div class="article__content__view__field__value">EA SPORTS</div></div><div>Gameplay Engineer description</div></article></body></html>',
+        { headers: { "content-type": "text/html" } },
+      );
     if (url.endsWith("/auth/v1/user"))
       return Response.json({
         id: candidateId,
@@ -461,23 +482,13 @@ test("connected candidate submission accepts a verified resume and persists only
       });
     if (url.includes("ea_referral_applications?")) return Response.json([]);
     if (url.includes("ea_referral_slots?")) return Response.json([]);
-    if (url.includes("ea_referral_jobs?"))
-      return Response.json([
-        {
-          id: jobId,
-          canonical_job_id: "EA:508741",
-          title: "Gameplay Engineer",
-          status: "open",
-          availability: "open",
-          availability_checked_at: new Date().toISOString(),
-        },
-      ]);
+    if (url.includes("ea_referral_jobs?")) return Response.json([]);
     if (url.includes("ea_referral_resumes?"))
       return Response.json([
         {
           id: resumeId,
           auth_user_id: candidateId,
-          job_id: jobId,
+          job_id: null,
           storage_path: `${candidateId}/${resumeId}/resume.pdf`,
           file_name: "resume.pdf",
           file_size: 1024,
@@ -507,7 +518,7 @@ test("connected candidate submission accepts a verified resume and persists only
         authorization: "Bearer signed.jwt.token",
       },
       body: JSON.stringify({
-        jobId,
+        canonicalJobId,
         candidate: {
           firstName: "Alex",
           lastName: "Rivera",
@@ -536,11 +547,118 @@ test("connected candidate submission accepts a verified resume and persists only
   assert.ok(
     calls.some((url) => url.endsWith("/rpc/ea_referral_submit_application")),
   );
+  assert.ok(calls.some((url) => url.startsWith("https://jobs.ea.com/")));
   assert.ok(
-    calls.every((url) =>
-      url.startsWith("https://integration-test.supabase.co/"),
-    ),
+    calls
+      .filter((url) => !url.startsWith("https://jobs.ea.com/"))
+      .every((url) => url.startsWith("https://integration-test.supabase.co/")),
   );
+});
+
+test("a duplicate candidate request returns its existing application without another write", async () => {
+  configure();
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith("https://jobs.ea.com/"))
+      return officialEaFixture(url, init);
+    if (url.endsWith("/auth/v1/user"))
+      return Response.json({
+        id: OTHER_ID,
+        email: "candidate@example.invalid",
+        email_confirmed_at: "2026-10-24T00:00:00.000Z",
+      });
+    if (url.includes("ea_referral_jobs?"))
+      return Response.json([{ id: "00000000-0000-4000-8000-000000000010" }]);
+    if (url.includes("ea_referral_applications?"))
+      return Response.json([{ id: "existing-application" }]);
+    throw new Error(`Unexpected duplicate check request: ${url}`);
+  };
+  const response = await submitApplication(
+    new Request("https://referral.example.invalid/api/applications", {
+      method: "POST",
+      headers: {
+        origin: "https://referral.example.invalid",
+        "content-type": "application/json",
+        authorization: "Bearer signed.jwt.token",
+      },
+      body: JSON.stringify({ canonicalJobId: "EA:508741" }),
+    }),
+  );
+  const duplicateResult = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(duplicateResult));
+  assert.deepEqual(duplicateResult, {
+    ok: true,
+    applicationId: "existing-application",
+    existing: true,
+  });
+  assert.ok(calls.some((url) => url.includes("jobs.ea.com")));
+  assert.equal(
+    calls.some((url) => url.includes("/rpc/ea_referral_submit_application")),
+    false,
+  );
+});
+
+test("a reserved referral slot blocks a new submission before upload or persistence checks", async () => {
+  configure();
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.startsWith("https://jobs.ea.com/"))
+      return officialEaFixture(url, init);
+    if (url.endsWith("/auth/v1/user"))
+      return Response.json({
+        id: OTHER_ID,
+        email: "candidate@example.invalid",
+        email_confirmed_at: "2026-10-24T00:00:00.000Z",
+      });
+    if (url.includes("ea_referral_jobs?"))
+      return Response.json([{ id: "00000000-0000-4000-8000-000000000010" }]);
+    if (url.includes("ea_referral_applications?")) return Response.json([]);
+    if (url.includes("ea_referral_slots?"))
+      return Response.json([{ status: "reserved" }]);
+    if (url.includes("ea_referral_resumes?")) return Response.json([]);
+    if (url.includes("ea_referral_supporting_files?")) return Response.json([]);
+    throw new Error(`Unexpected filled-slot request: ${url}`);
+  };
+  const response = await submitApplication(
+    new Request("https://referral.example.invalid/api/applications", {
+      method: "POST",
+      headers: {
+        origin: "https://referral.example.invalid",
+        "content-type": "application/json",
+        authorization: "Bearer signed.jwt.token",
+      },
+      body: JSON.stringify({
+        canonicalJobId: "EA:508741",
+        candidate: {
+          firstName: "Alex",
+          lastName: "Rivera",
+          email: "candidate@example.invalid",
+          phone: "+1 555 010 0100",
+          country: "Canada",
+          relationship: "professional_network",
+        },
+        relationship: "professional_network",
+        eligibility: {
+          previouslyApplied: false,
+          previouslyReferred: false,
+          knowsOwner: false,
+          inListedLocation: true,
+        },
+        resumeId: "00000000-0000-4000-8000-000000000011",
+      }),
+    }),
+  );
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).message, /being prepared/i);
+  assert.equal(
+    calls.some((url) => url.includes("/rpc/ea_referral_submit_application")),
+    false,
+  );
+  assert.ok(calls.some((url) => url.startsWith("https://jobs.ea.com")));
 });
 
 test("owner deletion contract removes private storage before recording completion", async () => {

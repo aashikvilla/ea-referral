@@ -385,7 +385,7 @@ export class SupabaseReferralRepository implements ReferralRepository {
     return {
       id: text(row.id),
       authUserId: text(row.auth_user_id),
-      jobId: text(row.job_id),
+      jobId: typeof row.job_id === "string" ? row.job_id : null,
       storagePath: text(row.storage_path),
       fileName: text(row.file_name),
       fileSize: number(row.file_size),
@@ -652,11 +652,11 @@ export class SupabaseReferralRepository implements ReferralRepository {
 
   async recordFunnelEvent(
     event: FunnelEvent,
-    jobId: string,
+    jobId: string | null,
     candidateAuthUserId: string,
   ): Promise<void> {
     const eventKey = createHmac("sha256", this.config.secretKey)
-      .update(`${candidateAuthUserId}:${jobId}`)
+      .update(`${candidateAuthUserId}:${jobId ?? "pre-submission"}`)
       .digest("hex");
     const cutoff = new Date(
       Date.now() - 30 * 24 * 60 * 60 * 1000,
