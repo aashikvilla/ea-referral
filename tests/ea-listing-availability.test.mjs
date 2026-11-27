@@ -191,7 +191,7 @@ test(
 test("the public route validates the canonical ID and returns listing evidence", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
-    postingPage({ validThrough: "2026-11-15T23:59:59.000Z" });
+    postingPage({ validThrough: "2027-11-15T23:59:59.000Z" });
   try {
     const response = await checkAvailability(
       new Request("https://referral.example.invalid/api/jobs/availability", {

@@ -4,7 +4,10 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { GuideMood } from "@/components/candidate/candidate-guide";
 import { useWorkspace } from "@/lib/workspace";
-import { isIntakeAvailable } from "@/lib/domain/slots";
+import {
+  hasFreshManualAvailability,
+  isIntakeAvailable,
+} from "@/lib/domain/slots";
 import { normalizeCanonicalJobId } from "@/lib/domain/validation";
 
 type ListingAvailability = {
@@ -56,44 +59,6 @@ export function JobLookup({ onGuideUpdate }: JobLookupProps) {
     setMessage("Checking the listing…");
     onGuideUpdate?.("checking", "I’m checking the current listing.");
     try {
-      const response = await fetch("/api/jobs/availability", {
-        method: "POST",
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ canonicalJobId }),
-      });
-      const result = (await response.json()) as ListingAvailability | null;
-      if (
-        !response.ok ||
-        !result ||
-        result.canonicalJobId !== canonicalJobId ||
-        !["open", "closed", "unknown"].includes(result.status)
-      ) {
-        showMessage(
-          "unavailable",
-          "Requests aren’t available right now. Please try again later.",
-          "info",
-        );
-        return;
-      }
-      if (result.status === "unknown" || result.source !== "official") {
-        showMessage(
-          "unavailable",
-          "I couldn’t verify this listing. Please try again later.",
-          "info",
-        );
-        return;
-      }
-      if (result.status === "closed") {
-        showMessage(
-          "unavailable",
-          "This EA Careers listing appears closed. No request was created.",
-          "info",
-        );
-        return;
-      }
-
       if (loading || workspaceError) {
         showMessage(
           "unavailable",
@@ -106,6 +71,49 @@ export function JobLookup({ onGuideUpdate }: JobLookupProps) {
       }
 
       const job = jobs.find((item) => item.canonicalJobId === canonicalJobId);
+      const manuallyVerified =
+        job !== undefined && hasFreshManualAvailability(job);
+
+      if (!manuallyVerified) {
+        const response = await fetch("/api/jobs/availability", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ canonicalJobId }),
+        });
+        const result = (await response.json()) as ListingAvailability | null;
+        if (
+          !response.ok ||
+          !result ||
+          result.canonicalJobId !== canonicalJobId ||
+          !["open", "closed", "unknown"].includes(result.status)
+        ) {
+          showMessage(
+            "unavailable",
+            "Requests aren’t available right now. Please try again later.",
+            "info",
+          );
+          return;
+        }
+        if (result.status === "unknown" || result.source !== "official") {
+          showMessage(
+            "unavailable",
+            "EA’s page didn’t provide enough information to confirm availability. Please ask the referral owner to verify this role.",
+            "info",
+          );
+          return;
+        }
+        if (result.status === "closed") {
+          showMessage(
+            "unavailable",
+            "This EA Careers listing appears closed. No request was created.",
+            "info",
+          );
+          return;
+        }
+      }
+
       if (!job) {
         showMessage(
           "unavailable",

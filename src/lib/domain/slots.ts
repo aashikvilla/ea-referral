@@ -46,6 +46,13 @@ export function isIntakeAvailable(
   );
 }
 
+export function hasFreshManualAvailability(
+  job: Job,
+  now: Date = new Date(),
+): boolean {
+  return job.availabilitySource === "manual" && isIntakeAvailable(job, [], now);
+}
+
 export type ReferralTransitionAction = "reserve" | "release" | "confirm";
 export function transitionReferralSlot(
   job: Job,

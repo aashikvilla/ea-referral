@@ -15,3 +15,7 @@ Vercel selects the newest supported major when `package.json` permits any future
 ## Local env file included in a manual Vercel upload
 
 `vercel deploy` from the workspace included an untracked `.env` in the deployment file list despite the repository ignore rule. The URL returned the app's HTML fallback, not env contents, and the GitHub-triggered production deployment excluded env files. Prefer Git-backed deployments when local env files exist; otherwise add an explicit `.vercelignore` rule and verify the uploaded file list before promoting.
+
+## Don't let an inconclusive site check override an owner confirmation
+
+EA's listing HTML may omit structured availability data even when the role page exists. Keep automatic availability `unknown` without authoritative open/closed evidence; do not treat HTTP 200 or an Apply link as proof. The candidate lookup must honor a currently open job that the owner manually verified within the configured 24-hour window.

@@ -11,6 +11,7 @@ import {
 } from "../src/lib/domain/scoring.ts";
 import {
   getReferralSlot,
+  hasFreshManualAvailability,
   isIntakeAvailable,
   transitionReferralSlot,
 } from "../src/lib/domain/slots.ts";
@@ -311,6 +312,24 @@ test("confirmed and reserved referrals close intake, and unknown job availabilit
   );
   assert.equal(
     isIntakeAvailable({ ...openJob, availabilityCheckedAt: null }, [], testNow),
+    false,
+  );
+});
+
+test("a fresh owner-confirmed open listing can use the manual verification path", () => {
+  assert.equal(hasFreshManualAvailability(openJob, testNow), true);
+  assert.equal(
+    hasFreshManualAvailability(
+      { ...openJob, availabilitySource: "unknown" },
+      testNow,
+    ),
+    false,
+  );
+  assert.equal(
+    hasFreshManualAvailability(
+      { ...openJob, availabilityCheckedAt: "2026-10-23T11:59:59.999Z" },
+      testNow,
+    ),
     false,
   );
 });
