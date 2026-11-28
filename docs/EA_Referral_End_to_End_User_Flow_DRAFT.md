@@ -1,10 +1,10 @@
 # EA Referral Assistant: End-to-End User Flow
 
-**Status:** Updated flow for owner review — latest owner clarification applied; implementation is on the working branch  
+**Status:** Updated flow — latest owner clarification and cross-role duplicate rule are implemented; production database migrations are applied
 **Date:** 27 November 2026  
 **Audience:** Product owner and implementing engineer
 
-> This flow supersedes the prior November 27 draft and conflicts in the PRD. Code and a Supabase migration now implement the latest persistence boundary on this branch. The production database migration has not been applied.
+> This flow supersedes the prior November 27 draft and conflicts in the PRD. Code and Supabase migrations implement the live-listing persistence boundary and one-submitted-role-per-candidate rule. The changes are deployed to the production app.
 
 ## 1. Product goal and rules
 
@@ -14,13 +14,13 @@ Rules:
 
 1. **Check EA live on every job lookup.** Do not use a previously stored availability value or an owner-entered override to skip the live check.
 2. **Do not create a job row for a lookup, a closed role, an unknown result, or an abandoned form.** The canonical job ID stays in the request/browser flow only until an application is accepted.
-3. **Create or reuse the job record only as part of the first accepted candidate submission for that role.** The submitted applications then link to that job record for comparison and referral-slot coordination.
-4. **Recheck EA live at final submission.** Recheck the database slot and duplicate state in the same finalization path. If the listing has closed, the service is unavailable, or the slot has changed, do not accept the application.
+3. **Create or reuse the job record only as part of the first accepted candidate submission for that role.** Other candidates for that same role link to the same job record for comparison and slot coordination. A verified candidate account may have only one submitted role.
+4. **Recheck EA live at final submission.** Recheck the database slot and duplicate state in the same finalization path. If the listing has closed, the service is unavailable, the slot has changed, or the candidate already submitted another role, do not accept a new application.
 5. **Unknown means “couldn’t verify,” not open or closed.** Explain how to check directly on EA Careers and offer retry.
 6. **Show official EA links in all listing outcomes.** Link to the role-specific EA page when the ID is valid, and show the general [EA Careers portal](https://jobs.ea.com/en_US/careers) as a fallback.
 7. **An open listing is not a promise of referral or employment.** The owner remains responsible for selection and manual submission through EA's portal.
 
-**Persistence boundary from the owner's clarification:** a lookup or started/abandoned form does not create a job row. Create or reuse the job only when the candidate completes and submits the full request successfully. Then link all candidate applications for that EA role to the same job row for comparison.
+**Persistence boundary from the owner's clarification:** a lookup or started/abandoned form does not create a job row. Create or reuse the job only when the candidate completes and submits the full request successfully. Different candidates for the same EA role share the job row; the same candidate cannot submit another role.
 
 ## 2. Candidate journey at a glance
 
@@ -165,6 +165,7 @@ When the candidate presses **Submit request**, the server:
 | Live check is unknown/unavailable                                      | Reject submission without creating the job row/application; offer retry and EA links.                                                                                                                                         |
 | Another candidate/owner reserved or confirmed the slot during the form | Reject as no longer available. Do not reveal the other candidate; offer the official links.                                                                                                                                   |
 | Same candidate already submitted for this role                         | Return that candidate's existing application/status after identity verification; do not duplicate or overwrite.                                                                                                               |
+| Same candidate already submitted for a different role                  | Reject the second role request with a clear “already applied for another role” message; preserve the existing request. Enforce atomically under the candidate lock.                                                           |
 | Two first submissions race for an unseen job                           | Canonical-ID uniqueness plus a transaction allows one job row and links valid applications safely. Enforce the one-slot rule separately; do not reject all comparison submissions just because one application arrived first. |
 | Invalid resume or optional file                                        | Return targeted correction feedback; do not claim submission. Do not create a job row.                                                                                                                                        |
 | Storage or database write fails                                        | Compensate by removing staged files where possible; show a safe failure and provide retry. Never show success before confirmed persistence.                                                                                   |
@@ -245,7 +246,7 @@ The working branch now:
 - records aggregate funnel events without attaching a job ID before submission; and
 - reports confirmed/reserved slots after live lookup and rechecks duplicates and slot state before commit.
 
-**Remaining release checks:** apply and validate the migration on the connected Supabase project after approval; verify staged-file retention/cleanup; and complete browser testing of sign-in, upload, final submit, status, and owner comparison using the connected deployment. The owner asked to keep the current relationship choices and use the label “How are we related?”; they are owner-approved, not independently verified as EA's exact list.
+**Remaining release checks:** verify staged-file retention/cleanup and complete authenticated browser testing of candidate sign-in, upload, final submission, same-role retry, different-role rejection, status, AI assessment, and owner comparison. The production browser check is blocked on a candidate email inbox and two test resumes. The configured owner account already exists. The owner asked to keep the current relationship choices and use the label “How are we related?”; they are owner-approved, not independently verified as EA's exact list.
 
 Live source proof: official EA lookup for [job 216652](https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/216652) returned an exact current search result and matching Role ID, title, and location. The checker returned `open` for that listing during this session.
 

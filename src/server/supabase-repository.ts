@@ -222,6 +222,10 @@ export class SupabaseReferralRepository implements ReferralRepository {
       }
       if (!response.ok) {
         const providerCode = text(obj(parsed).code);
+        const providerMessage = text(obj(parsed).message);
+        const appliedForAnotherRole =
+          providerCode === "23505" &&
+          providerMessage === "candidate_already_applied_for_another_role";
         const status =
           providerCode === "23505"
             ? 409
@@ -238,8 +242,9 @@ export class SupabaseReferralRepository implements ReferralRepository {
               : status === 400
                 ? "invalid_request"
                 : "unavailable";
-        const message =
-          status === 409
+        const message = appliedForAnotherRole
+          ? "You already applied for another EA role. Continue with your existing request."
+          : status === 409
             ? "The requested change conflicts with current referral data."
             : status === 404
               ? "The requested record was not found."

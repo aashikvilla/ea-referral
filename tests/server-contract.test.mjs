@@ -810,6 +810,35 @@ test("repository RPC calls use server credentials and pass actor IDs explicitly"
   });
 });
 
+test("a candidate cannot submit for another role after an application exists", async () => {
+  configure();
+  let requestBody;
+  globalThis.fetch = async (_input, init = {}) => {
+    requestBody = JSON.parse(String(init.body));
+    return Response.json(
+      {
+        code: "23505",
+        message: "candidate_already_applied_for_another_role",
+      },
+      { status: 409 },
+    );
+  };
+  const repository = new SupabaseReferralRepository();
+  await assert.rejects(
+    repository.createApplication(
+      { jobId: "EA:508741", resumeId: "00000000-0000-4000-8000-000000000020" },
+      OTHER_ID,
+    ),
+    (error) => {
+      assert.equal(error.status, 409);
+      assert.match(error.message, /already applied for another EA role/i);
+      return true;
+    },
+  );
+  assert.equal(requestBody.p_actor_id, OTHER_ID);
+  assert.equal(requestBody.p_input.jobId, "EA:508741");
+});
+
 test("legacy service role JWT is sent as both API key and bearer token", async () => {
   configure();
   process.env.SUPABASE_SECRET_KEY = "legacy.service.role.jwt";

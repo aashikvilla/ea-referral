@@ -147,24 +147,24 @@ Candidate-visible statuses simplify this: Received, Action needed, Eligibility c
 
 ## 5. Detailed screen specifications
 
-| ID  | Screen                        | Essential content and actions                                                                                                                     | Empty/error states                                                    |
-| --- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| C01 | Referral landing / job lookup | Owner identity, disclaimer, official EA URL/ID, job title, listing status, owner's slot status, continuation                                      | Invalid link, closed job, already referred, paused, EA verify unknown |
-| C02 | Eligibility / quick checks    | Already applied? already referred? personally know owner? location in listed job locations?                                                       | Clear stop explanation; direct-contact exception                      |
-| C03 | Candidate details             | First/last name, email, phone with code, country, current employer/title, relationship, heard-about source; resume upload                         | Inline errors; preview extracted fields, request reupload             |
-| C04 | Resume correction             | Exactly which fields not reliably found, example correct formatting, reupload control, version changes                                            | Unreadable PDF, bad format, extractor timeout                         |
-| C05 | Optional showcase             | A single question with 'Yes, add something' or 'No, continue'; reveal note max 500, optional URL(s), optional multi-file area only on Yes         | Skip valid; upload validation; remove files; total size meter         |
-| C06 | Review & submit               | Job, declared eligibility, confirmed contact, resume status, extras preview, privacy notice                                                       | Slot changed before submit, duplicate application                     |
-| C07 | Submission confirmation       | Receipt, expectation that referral is not guaranteed, email status-link notice                                                                    | Email failed: retry/resend                                            |
-| C08 | Candidate status              | Simple status, activity timeline, needed action, approved reason, deletion request                                                                | Expired/invalid link, status inaccessible until email verification    |
-| A01 | Admin overview                | Total visitors, unique intake starters, eligibility cutoff reasons, resume failures, submits, pending reviews, completed referrals, notifications | Zero traffic, metrics interval, stale tracking                        |
-| A02 | Jobs                          | Add/edit JD, job ID and URL, role locations, link, availability evidence, last verified, slot state, pause/close/reopen                           | Cannot verify EA status; duplicate job ID                             |
-| A03 | Job workspace                 | Metrics for that job, candidate table, filters/sorts, match %, one-line why, status, warning badges, selections                                   | No applicants, no valid JD, processing pending                        |
-| A04 | Candidate detail              | Resume preview/download, extracted fields, JD evidence matrix, optional evidence, admin notes and decision log                                    | AI unavailable, unsupported resume, identity mismatch                 |
-| A05 | Compare candidates            | Side-by-side 2–5, JD weights, coverage and citations, clarity about unknown/unsupported                                                           | Insufficient evidence or outdated analyses                            |
-| A06 | Referral Prep                 | Portal field mapping, validated resume and supporting docs, individual copy controls, editable fit summary, open EA portal, manual confirmation   | Missing portal fields / eligibility block                             |
-| A07 | Notification review           | Previews for referred + remaining applicants, recipient counts, exclude duplicates, approve send, delivery failures                               | Zero recipients, email provider issue                                 |
-| A08 | Settings & audit              | Owner authentication, message templates, role defaults, evidence weighting, retention, source options, events, manual override reasons            | Invalid configuration                                                 |
+| ID  | Screen                        | Essential content and actions                                                                                                                     | Empty/error states                                                                 |
+| --- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| C01 | Referral landing / job lookup | Owner identity, disclaimer, official EA URL/ID, job title, listing status, owner's slot status, continuation                                      | Invalid link, closed job, already referred, paused, EA verify unknown              |
+| C02 | Eligibility / quick checks    | Already applied? already referred? personally know owner? location in listed job locations?                                                       | Clear stop explanation; direct-contact exception                                   |
+| C03 | Candidate details             | First/last name, email, phone with code, country, current employer/title, relationship, heard-about source; resume upload                         | Inline errors; preview extracted fields, request reupload                          |
+| C04 | Resume correction             | Exactly which fields not reliably found, example correct formatting, reupload control, version changes                                            | Unreadable PDF, bad format, extractor timeout                                      |
+| C05 | Optional showcase             | A single question with 'Yes, add something' or 'No, continue'; reveal note max 500, optional URL(s), optional multi-file area only on Yes         | Skip valid; upload validation; remove files; total size meter                      |
+| C06 | Review & submit               | Job, declared eligibility, confirmed contact, resume status, extras preview, privacy notice                                                       | Slot changed before submit, duplicate role request, prior request for another role |
+| C07 | Submission confirmation       | Receipt, expectation that referral is not guaranteed, email status-link notice                                                                    | Email failed: retry/resend                                                         |
+| C08 | Candidate status              | Simple status, activity timeline, needed action, approved reason, deletion request                                                                | Expired/invalid link, status inaccessible until email verification                 |
+| A01 | Admin overview                | Total visitors, unique intake starters, eligibility cutoff reasons, resume failures, submits, pending reviews, completed referrals, notifications | Zero traffic, metrics interval, stale tracking                                     |
+| A02 | Jobs                          | Add/edit JD, job ID and URL, role locations, link, availability evidence, last verified, slot state, pause/close/reopen                           | Cannot verify EA status; duplicate job ID                                          |
+| A03 | Job workspace                 | Metrics for that job, candidate table, filters/sorts, match %, one-line why, status, warning badges, selections                                   | No applicants, no valid JD, processing pending                                     |
+| A04 | Candidate detail              | Resume preview/download, extracted fields, JD evidence matrix, optional evidence, admin notes and decision log                                    | AI unavailable, unsupported resume, identity mismatch                              |
+| A05 | Compare candidates            | Side-by-side 2–5, JD weights, coverage and citations, clarity about unknown/unsupported                                                           | Insufficient evidence or outdated analyses                                         |
+| A06 | Referral Prep                 | Portal field mapping, validated resume and supporting docs, individual copy controls, editable fit summary, open EA portal, manual confirmation   | Missing portal fields / eligibility block                                          |
+| A07 | Notification review           | Previews for referred + remaining applicants, recipient counts, exclude duplicates, approve send, delivery failures                               | Zero recipients, email provider issue                                              |
+| A08 | Settings & audit              | Owner authentication, message templates, role defaults, evidence weighting, retention, source options, events, manual override reasons            | Invalid configuration                                                              |
 
 ## 6. Exact candidate fields and portal mapping
 
@@ -373,35 +373,35 @@ All mutations require authorization, server-side schema validation, version prec
 
 ## 16. Edge cases & behavior table
 
-| Case                                            | Behavior                                                                                                  |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Referrals already confirmed for job             | Stop on page load, suggest contacting another EA employee on LinkedIn; collect no resume.                 |
-| Candidate opens URL with stale job ID           | Validate canonical ID, show actionable correction.                                                        |
-| EA site blocked / 406 / timeout                 | UNKNOWN, not CLOSED; manually verified-open fallback, technical details admin-only.                       |
-| Job closed while form is open                   | Recheck at final submit, stop; clean temporary upload after TTL.                                          |
-| Two people submit simultaneously                | Allow both only if slot open at commit; duplicate guards independent.                                     |
-| Admin selected a candidate but hasn't submitted | Reserve slot, pause new intake; status does not say 'referred'.                                           |
-| EA portal rejects referral                      | Release reservation, record reason, resume intake manually if appropriate.                                |
-| Admin accidentally confirmed                    | Explicit correction with reason and audit; do not silently rewrite sent communications.                   |
-| Already applied or referred per EA notice       | Display clear reason and stop under confirmed policy; unknown leads to owner clarification.               |
-| Candidate location answer No                    | Display job locations; route per admin-defined rule; do not assume country mismatch or blanket rejection. |
-| Personally knows owner                          | Show direct contact path; do not continue public form, but slot check still first.                        |
-| One-part name                                   | Parsing cannot invent family name; admin exception path, candidate instruction.                           |
-| Resume images/scanned/no contact text           | Field-specific reupload; optional OCR cannot promise EA parser success.                                   |
-| Phone manually typed but missing from resume    | Not ready; explain why reupload required.                                                                 |
-| Resume replacement after analysis               | Supersede current extraction, invalidate assessment, queue fresh processing.                              |
-| Optional attachment >10 MiB total               | Block extras only, show cumulative size and remove controls; resume unaffected.                           |
-| Candidate skips optional proof                  | No score penalty or extra friction.                                                                       |
-| AI has low evidence confidence                  | Show unknown/evidence incomplete; allow manual review.                                                    |
-| Candidate submits twice for same role           | Open existing application/status after email verification; no duplicate.                                  |
-| Same candidate applies multiple roles           | Shared identity, role-specific application and JD matching.                                               |
-| EA job title or JD changed                      | Version JD, invalidate stale assessments, display stale badge.                                            |
-| Candidate email bounces                         | Retry limited, flag owner, status page remains canonical.                                                 |
-| 500 existing candidates on slot confirmation    | Close slot atomically and send outbox in batches; no long synchronous request.                            |
-| Candidate asks for deletion                     | Verify requester, delete eligible docs/PII and retain minimal pseudonymous audit as lawful.               |
-| Uploaded file contains adversarial instructions | Treat as data, never change decisions or trigger tools.                                                   |
-| Admin pastes fake careers URL                   | Strict allowlist for EA domains and path; prevent SSRF and phishing links.                                |
-| Person asks if referral guaranteed              | Explicit 'not guaranteed' on public form and status.                                                      |
+| Case                                            | Behavior                                                                                                                                 |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Referrals already confirmed for job             | Stop on page load, suggest contacting another EA employee on LinkedIn; collect no resume.                                                |
+| Candidate opens URL with stale job ID           | Validate canonical ID, show actionable correction.                                                                                       |
+| EA site blocked / 406 / timeout                 | UNKNOWN, not CLOSED; manually verified-open fallback, technical details admin-only.                                                      |
+| Job closed while form is open                   | Recheck at final submit, stop; clean temporary upload after TTL.                                                                         |
+| Two people submit simultaneously                | Allow both only if slot open at commit; duplicate guards independent.                                                                    |
+| Admin selected a candidate but hasn't submitted | Reserve slot, pause new intake; status does not say 'referred'.                                                                          |
+| EA portal rejects referral                      | Release reservation, record reason, resume intake manually if appropriate.                                                               |
+| Admin accidentally confirmed                    | Explicit correction with reason and audit; do not silently rewrite sent communications.                                                  |
+| Already applied or referred per EA notice       | Display clear reason and stop under confirmed policy; unknown leads to owner clarification.                                              |
+| Candidate location answer No                    | Display job locations; route per admin-defined rule; do not assume country mismatch or blanket rejection.                                |
+| Personally knows owner                          | Show direct contact path; do not continue public form, but slot check still first.                                                       |
+| One-part name                                   | Parsing cannot invent family name; admin exception path, candidate instruction.                                                          |
+| Resume images/scanned/no contact text           | Field-specific reupload; optional OCR cannot promise EA parser success.                                                                  |
+| Phone manually typed but missing from resume    | Not ready; explain why reupload required.                                                                                                |
+| Resume replacement after analysis               | Supersede current extraction, invalidate assessment, queue fresh processing.                                                             |
+| Optional attachment >10 MiB total               | Block extras only, show cumulative size and remove controls; resume unaffected.                                                          |
+| Candidate skips optional proof                  | No score penalty or extra friction.                                                                                                      |
+| AI has low evidence confidence                  | Show unknown/evidence incomplete; allow manual review.                                                                                   |
+| Candidate submits twice for same role           | Open existing application/status after email verification; no duplicate.                                                                 |
+| Same candidate applies multiple roles           | Preserve the first submitted request; explain that the candidate already applied for another EA role and do not create a second request. |
+| EA job title or JD changed                      | Version JD, invalidate stale assessments, display stale badge.                                                                           |
+| Candidate email bounces                         | Retry limited, flag owner, status page remains canonical.                                                                                |
+| 500 existing candidates on slot confirmation    | Close slot atomically and send outbox in batches; no long synchronous request.                                                           |
+| Candidate asks for deletion                     | Verify requester, delete eligible docs/PII and retain minimal pseudonymous audit as lawful.                                              |
+| Uploaded file contains adversarial instructions | Treat as data, never change decisions or trigger tools.                                                                                  |
+| Admin pastes fake careers URL                   | Strict allowlist for EA domains and path; prevent SSRF and phishing links.                                                               |
+| Person asks if referral guaranteed              | Explicit 'not guaranteed' on public form and status.                                                                                     |
 
 ## 17. Privacy, security and operational safeguards
 
