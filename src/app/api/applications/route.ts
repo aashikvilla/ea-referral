@@ -1,18 +1,33 @@
-import { requireUser } from "@/server/auth";
+import { randomUUID } from "node:crypto";
 import { bodyRecord } from "@/app/api/_lib";
 import type { EligibilityAnswers, Relationship } from "@/lib/domain/types";
 import type { VerifiedApplicationInput } from "@/server/repository";
 import { getReferralRepository } from "@/server/supabase-repository";
 import { normalizeCanonicalJobId } from "@/lib/domain/validation";
 import { checkEaListingAvailability } from "@/server/ea-listing-availability";
-import { SUPPORTING_TOTAL_MAX_BYTES } from "@/server/files/contracts";
 import {
-  ApiError,
-  assertSameOrigin,
-  fail,
-  json,
-  parseJson,
-} from "@/server/http";
+  boundedFormData,
+  cleanFileName,
+  documentType,
+  parseContacts,
+  RESUME_MAX_BYTES,
+  SUPPORTING_MAX_BYTES,
+  SUPPORTING_TOTAL_MAX_BYTES as MAX_EXTRAS,
+  validateDocumentMagic,
+} from "@/server/files/contracts";
+import { PdfDocxParser } from "@/server/files/parser";
+import {
+  removePrivateObject,
+  storePrivateObject,
+} from "@/server/files/security";
+import {
+  isProfileVerified,
+  publicSubmissionRateLimitKey,
+  readProfileVerificationCookie,
+} from "@/server/profile-verification";
+import { ApiError, assertSameOrigin, fail, json } from "@/server/http";
+
+export const maxDuration = 30;
 
 const RELATIONSHIPS: readonly Relationship[] = [
   "current_ea_employee",
@@ -23,8 +38,7 @@ const RELATIONSHIPS: readonly Relationship[] = [
   "professional_network",
   "other",
 ];
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function text(
   record: Record<string, unknown>,
@@ -123,45 +137,53 @@ function parseLinks(value: unknown): string[] {
   });
 }
 
-function parseSupportIds(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 20)
+async function readDocument(file: File, maxBytes: number, label: string) {
+  if (file.size < 1 || file.size > maxBytes)
     throw new ApiError(
-      400,
+      413,
       "invalid_request",
-      "Remove some optional supporting files.",
+      `${label} must be no larger than ${maxBytes === RESUME_MAX_BYTES ? "4 MiB" : "4 MiB"}.`,
     );
-  const ids = value.map((item) => {
-    let id: unknown;
-    if (typeof item === "string") {
-      id = item;
-    } else {
-      const file = bodyRecord(item);
-      onlyKeys(file, ["id"], "Supporting file reference");
-      id = file.id;
-    }
-    if (typeof id !== "string" || !UUID.test(id))
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "A supporting file reference is invalid.",
-      );
-    return id;
-  });
-  if (new Set(ids).size !== ids.length)
-    throw new ApiError(
-      400,
-      "invalid_request",
-      "A supporting file was included more than once.",
-    );
-  return ids;
+  const fileName = cleanFileName(file.name);
+  const document = documentType(fileName, file.type);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  validateDocumentMagic(bytes, document);
+  const extracted = await new PdfDocxParser().extractText(bytes, document);
+  return { fileName, document, bytes, parsed: parseContacts(extracted) };
 }
 
 export async function POST(request: Request) {
+  const storedPaths: string[] = [];
   try {
     assertSameOrigin(request);
-    const user = await requireUser(request);
-    const payload = bodyRecord(await parseJson(request, 32_000));
+    const form = await boundedFormData(request, RESUME_MAX_BYTES + MAX_EXTRAS);
+    if (
+      [...form.keys()].some(
+        (key) => !["application", "resume", "supportingFiles"].includes(key),
+      )
+    )
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Application contains unsupported fields.",
+      );
+    const rawApplication = form.get("application");
+    if (typeof rawApplication !== "string" || rawApplication.length > 32_000)
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Application details are invalid.",
+      );
+    let payload: Record<string, unknown>;
+    try {
+      payload = bodyRecord(JSON.parse(rawApplication) as unknown);
+    } catch {
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Application details are invalid.",
+      );
+    }
     onlyKeys(
       payload,
       [
@@ -169,7 +191,6 @@ export async function POST(request: Request) {
         "candidate",
         "eligibility",
         "relationship",
-        "resumeId",
         "showcase",
       ],
       "Application",
@@ -180,29 +201,6 @@ export async function POST(request: Request) {
         : null;
     if (!canonicalJobId || !/^EA:\d{1,32}$/.test(canonicalJobId))
       throw new ApiError(400, "invalid_request", "Choose a valid EA job.");
-    const repo = getReferralRepository();
-    const live = await checkEaListingAvailability(canonicalJobId);
-    if (live.status !== "open" || !live.listing)
-      throw new ApiError(
-        409,
-        "conflict",
-        live.status === "closed"
-          ? "This EA role may have closed or been removed. Check EA Careers before submitting."
-          : "The current EA listing could not be confirmed. Retry or visit EA Careers.",
-      );
-
-    const knownJob = await repo.getJobByCanonicalJobId(canonicalJobId);
-    if (knownJob) {
-      const existing = await repo.getApplicationForCandidateJob(
-        knownJob.id,
-        user.id,
-      );
-      if (existing)
-        return json(
-          { ok: true, applicationId: existing.id, existing: true },
-          200,
-        );
-    }
 
     const candidate = bodyRecord(payload.candidate);
     onlyKeys(
@@ -226,16 +224,7 @@ export async function POST(request: Request) {
     const country = text(candidate, "country", 100, true);
     const currentTitle = text(candidate, "currentTitle", 200);
     const currentCompany = text(candidate, "currentCompany", 200);
-    if (email !== user.email?.toLowerCase())
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Use the email address verified for this account.",
-      );
-    if (
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      phone.replace(/\D/g, "").length < 7
-    )
+    if (!EMAIL.test(email) || phone.replace(/\D/g, "").length < 7)
       throw new ApiError(
         400,
         "invalid_request",
@@ -261,27 +250,50 @@ export async function POST(request: Request) {
         "invalid_request",
         "Relationship answers do not match.",
       );
-
     const eligibility = parseEligibility(payload.eligibility);
     const showcase =
       payload.showcase === undefined ? {} : bodyRecord(payload.showcase);
-    onlyKeys(showcase, ["note", "links", "files"], "Showcase details");
+    onlyKeys(showcase, ["note", "links"], "Showcase details");
     const note = text(showcase, "note", 500);
     const links = parseLinks(showcase.links);
-    const supportingFileIds = parseSupportIds(showcase.files);
-    const resumeId = payload.resumeId;
-    if (typeof resumeId !== "string" || !UUID.test(resumeId))
+
+    const rawResume = form.get("resume");
+    if (!(rawResume instanceof File))
       throw new ApiError(
         400,
         "invalid_request",
-        "A verified resume upload is required.",
+        "Choose a resume before submitting.",
+      );
+    const rawExtras = form.getAll("supportingFiles");
+    if (
+      rawExtras.some((file) => !(file instanceof File)) ||
+      rawExtras.length > 20
+    )
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Supporting files are invalid.",
+      );
+    const extraFiles = rawExtras as File[];
+    if (extraFiles.reduce((sum, file) => sum + file.size, 0) > MAX_EXTRAS)
+      throw new ApiError(
+        413,
+        "invalid_request",
+        "Optional supporting files must total no more than 10 MiB.",
       );
 
-    const [slot, resume, supporting] = await Promise.all([
-      knownJob ? repo.getReferralSlot(knownJob.id) : Promise.resolve(null),
-      repo.getResumeForOwner(resumeId, user.id),
-      repo.getStagedSupportFilesForOwner(supportingFileIds, user.id),
-    ]);
+    const repo = getReferralRepository();
+    const live = await checkEaListingAvailability(canonicalJobId);
+    if (live.status !== "open" || !live.listing)
+      throw new ApiError(
+        409,
+        "conflict",
+        live.status === "closed"
+          ? "This EA role may have closed or been removed. Check EA Careers before submitting."
+          : "The current EA listing could not be confirmed. Retry or visit EA Careers.",
+      );
+    const knownJob = await repo.getJobByCanonicalJobId(canonicalJobId);
+    const slot = knownJob ? await repo.getReferralSlot(knownJob.id) : null;
     if (slot)
       throw new ApiError(
         409,
@@ -290,40 +302,57 @@ export async function POST(request: Request) {
           ? "A referral has already been completed for this EA role."
           : "A referral is being prepared for this EA role.",
       );
-    const documentFieldsReady = [
-      "firstName",
-      "lastName",
-      "email",
-      "phone",
-    ].every((field) => resume?.parsedFields[field] === true);
-    if (
-      !resume ||
-      (resume.jobId !== null && resume.jobId !== knownJob?.id) ||
-      resume.scanStatus !== "clean" ||
-      resume.parserStatus !== "ready" ||
-      !documentFieldsReady
-    )
+
+    const resume = await readDocument(rawResume, RESUME_MAX_BYTES, "Resume");
+    const requiredFields = ["firstName", "lastName", "email", "phone"] as const;
+    const missingFields = requiredFields.filter(
+      (field) => !resume.parsed.flags[field],
+    );
+    if (missingFields.length)
       throw new ApiError(
         409,
         "conflict",
-        "Upload a readable resume for this EA role with your name, email, and phone before submitting.",
+        `The resume needs readable ${missingFields.join(", ")}. Please update it and try again.`,
       );
-    if (
-      supporting.length !== supportingFileIds.length ||
-      supporting.some((file) => file.scanStatus !== "clean")
-    )
+    if (resume.parsed.fields.email?.trim().toLowerCase() !== email)
       throw new ApiError(
-        400,
-        "invalid_request",
-        "One or more supporting files have not passed the built-in file checks.",
+        409,
+        "conflict",
+        "The email in the resume must match the email in this form.",
       );
-    const extrasSize = supporting.reduce((sum, file) => sum + file.fileSize, 0);
-    if (extrasSize > SUPPORTING_TOTAL_MAX_BYTES)
-      throw new ApiError(
-        413,
-        "invalid_request",
-        "Optional supporting files must total no more than 10 MiB.",
+
+    const supporting = await Promise.all(
+      extraFiles.map((file) =>
+        readDocument(file, SUPPORTING_MAX_BYTES, "Each supporting file"),
+      ),
+    );
+    await repo.claimPublicSubmissionAttempt(
+      publicSubmissionRateLimitKey(request),
+    );
+    const submissionId = randomUUID();
+    const resumeStoragePath = `intake/${submissionId}/resume/${resume.fileName}`;
+    await storePrivateObject(
+      resumeStoragePath,
+      resume.bytes,
+      resume.document.contentType,
+    );
+    storedPaths.push(resumeStoragePath);
+    const storedSupporting = [];
+    for (const item of supporting) {
+      const storagePath = `intake/${submissionId}/support/${item.fileName}`;
+      await storePrivateObject(
+        storagePath,
+        item.bytes,
+        item.document.contentType,
       );
+      storedPaths.push(storagePath);
+      storedSupporting.push({
+        storagePath,
+        fileName: item.fileName,
+        fileSize: item.bytes.byteLength,
+        fileType: item.document.contentType,
+      });
+    }
 
     const input: VerifiedApplicationInput = {
       jobId: canonicalJobId,
@@ -340,30 +369,35 @@ export async function POST(request: Request) {
       },
       relationship,
       eligibility,
-      resumeId,
-      supportingFileIds,
       resume: {
         fileName: resume.fileName,
-        fileSize: resume.fileSize,
-        fileType: resume.contentType,
-        fields:
-          resume.parsedFields as VerifiedApplicationInput["resume"]["fields"],
+        fileSize: resume.bytes.byteLength,
+        fileType: resume.document.contentType,
+        fields: resume.parsed.flags,
+        storagePath: resumeStoragePath,
+        parserStatus: "ready",
+        parsedFields: resume.parsed.flags,
       },
+      supportingFiles: storedSupporting,
       showcase: {
         note,
         links,
-        files: supporting.map((file) => ({
-          id: file.id,
+        files: storedSupporting.map((file) => ({
           name: file.fileName,
           size: file.fileSize,
-          type: file.contentType,
+          type: file.fileType,
         })),
       },
+      profileVerified: isProfileVerified(
+        email,
+        readProfileVerificationCookie(request),
+      ),
     };
-    const created = await repo.createApplication(
-      { ...input, resumeId, supportingFileIds },
-      user.id,
-    );
+    const created = await repo.createApplication(input);
+    if (created.existing) {
+      await Promise.all(storedPaths.map((path) => removePrivateObject(path)));
+      storedPaths.length = 0;
+    }
     return json(
       {
         ok: true,
@@ -373,6 +407,7 @@ export async function POST(request: Request) {
       created.existing ? 200 : 201,
     );
   } catch (error) {
+    await Promise.all(storedPaths.map((path) => removePrivateObject(path)));
     return fail(error);
   }
 }

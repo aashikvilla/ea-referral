@@ -26,7 +26,10 @@ export async function POST(request: Request) {
       );
     await authRequest("otp", {
       method: "POST",
-      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        create_user: false,
+      }),
     });
     return json({
       ok: true,

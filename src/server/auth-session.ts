@@ -45,6 +45,29 @@ export async function authRequest<T>(
   });
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    // GoTrue returns 422 (otp_disabled) when an OTP request has
+    // create_user:false and the address has no existing account. Treat that
+    // case as an accepted request so the sign-in endpoint stays generic.
+    const legacyErrorCode =
+      value && typeof value === "object" && "error_code" in value
+        ? value.error_code
+        : undefined;
+    const currentErrorCode =
+      value && typeof value === "object" && "code" in value
+        ? value.code
+        : undefined;
+    const authErrorCode =
+      typeof legacyErrorCode === "string"
+        ? legacyErrorCode
+        : typeof currentErrorCode === "string"
+          ? currentErrorCode
+          : undefined;
+    if (
+      path === "otp" &&
+      response.status === 422 &&
+      authErrorCode === "otp_disabled"
+    )
+      return {} as T;
     const status =
       response.status === 400 || response.status === 422
         ? 400

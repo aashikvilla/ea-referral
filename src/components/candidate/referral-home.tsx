@@ -17,8 +17,8 @@ export function ReferralHome() {
           Request a referral.
         </h1>
         <p className="mt-4 max-w-2xl text-sm leading-6 text-[#526174] sm:text-base sm:leading-7">
-          Enter a job ID from EA Careers. I’ll check the current listing before
-          asking for any personal details.
+          Enter the job ID and email you want to use. I’ll check EA Careers
+          before continuing with the rest of the form.
         </p>
       </header>
 

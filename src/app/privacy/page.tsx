@@ -67,17 +67,16 @@ export default function PrivacyPage() {
               Status and email
             </h2>
             <p className="mt-2 leading-7 text-[#5d7087]">
-              Request status is available after you sign in with the verified
-              email used for your request. The service does not automatically
-              send a status email.
+              No candidate account is needed. Request status is available after
+              you enter a one-time code sent to the email used for your request.
+              The service does not automatically send a status email.
             </p>
           </section>
           <section>
             <h2 className="text-lg font-semibold text-[#1c3d64]">Deletion</h2>
             <p className="mt-2 leading-7 text-[#5d7087]">
-              Sign in with your verified email and use your status page to ask
-              for your information to be deleted. A retention period has not
-              been set.
+              To request a correction or deletion, contact the employee who
+              shared the referral link. A retention period has not been set.
             </p>
           </section>
         </div>

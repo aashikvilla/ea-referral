@@ -32,8 +32,18 @@ export type CandidateStatusSummary = {
   eligibility?: EligibilityAnswers;
 };
 export type VerifiedApplicationInput = CreateApplicationInput & {
-  resumeId: string;
-  supportingFileIds?: string[];
+  profileVerified: boolean;
+  resume: CreateApplicationInput["resume"] & {
+    storagePath: string;
+    parserStatus: "ready";
+    parsedFields: Record<string, boolean>;
+  };
+  supportingFiles?: Array<{
+    storagePath: string;
+    fileName: string;
+    fileSize: number;
+    fileType: string;
+  }>;
   listing: {
     canonicalJobId: string;
     title: string;
@@ -151,8 +161,17 @@ export interface ReferralRepository {
   ): Promise<Application | null>;
   createApplication(
     input: VerifiedApplicationInput,
-    actorId: string,
   ): Promise<{ id: string; existing?: boolean }>;
+  requestProfileCode(
+    emailKey: string,
+    codeHash: string | null,
+  ): Promise<boolean>;
+  consumeProfileCode(emailKey: string, codeHash: string): Promise<boolean>;
+  getCandidateProfileByEmail(email: string): Promise<Candidate | null>;
+  listCandidateStatusesByEmail(
+    email: string,
+  ): Promise<CandidateStatusSummary[]>;
+  claimPublicSubmissionAttempt(rateLimitKey: string): Promise<void>;
   updateApplication(
     id: string,
     input: UpdateApplicationInput,

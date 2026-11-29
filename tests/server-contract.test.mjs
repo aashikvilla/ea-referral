@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import test, { afterEach } from "node:test";
 
 import { POST as createJob } from "../src/app/api/admin/jobs/route.ts";
 import { POST as processDeletion } from "../src/app/api/admin/deletion-requests/route.ts";
 import { POST as submitApplication } from "../src/app/api/applications/route.ts";
+import { POST as requestProfileCode } from "../src/app/api/profiles/code/route.ts";
+import { POST as verifyProfileCode } from "../src/app/api/profiles/verify/route.ts";
 import { POST as validateResume } from "../src/app/api/resumes/[id]/validate/route.ts";
 import { POST as requestCandidateStatusAccess } from "../src/app/api/status/access/route.ts";
 import { POST as recordIntakeAnalytics } from "../src/app/api/analytics/intake/route.ts";
@@ -15,12 +19,48 @@ import {
   requireUser,
 } from "../src/server/auth.ts";
 import { ApiError, parseJson } from "../src/server/http.ts";
+import { isProfileVerified } from "../src/server/profile-verification.ts";
 import { SupabaseReferralRepository } from "../src/server/supabase-repository.ts";
 
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
 const ADMIN_ID = "00000000-0000-4000-8000-000000000001";
 const OTHER_ID = "00000000-0000-4000-8000-000000000002";
+const testResumeBytes = await readFile(
+  fileURLToPath(new URL("./fixtures/resume-contact.pdf", import.meta.url)),
+);
+
+function publicApplicationForm(canonicalJobId = "EA:508741") {
+  const form = new FormData();
+  form.set(
+    "application",
+    JSON.stringify({
+      canonicalJobId,
+      candidate: {
+        firstName: "Alex",
+        lastName: "Rivera",
+        email: "alex.rivera@example.invalid",
+        phone: "+1 555 010 0100",
+        country: "Canada",
+        relationship: "professional_network",
+      },
+      relationship: "professional_network",
+      eligibility: {
+        previouslyApplied: false,
+        previouslyReferred: false,
+        knowsOwner: false,
+        inListedLocation: true,
+      },
+    }),
+  );
+  form.set(
+    "resume",
+    new File([new Uint8Array(testResumeBytes)], "resume-contact.pdf", {
+      type: "application/pdf",
+    }),
+  );
+  return form;
+}
 
 function configure(mode = "connected") {
   process.env.EA_REFERRAL_MODE = mode;
@@ -447,12 +487,151 @@ test("admin job creation is disabled because roles are created with complete can
   assert.equal(requests, 0);
 });
 
+test("profile lookup requires a single-use email code and does not create a candidate Auth account", async () => {
+  configure();
+  process.env.RESEND_API_KEY = "resend_test_key";
+  process.env.RESEND_FROM_EMAIL = "referrals@example.invalid";
+  const calls = [];
+  let storedCodeHash;
+  let sentCode;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith("/rpc/ea_referral_claim_public_submission"))
+      return Response.json({ claimed: true });
+    if (url.includes("ea_referral_candidates?"))
+      return Response.json([
+        {
+          id: "candidate-row",
+          first_name: "Alex",
+          last_name: "Rivera",
+          email: "alex.rivera@example.invalid",
+          phone: "+1 555 010 0100",
+          country: "Canada",
+          current_title: "Gameplay Engineer",
+          current_company: "Example Studio",
+          relationship: "professional_network",
+        },
+      ]);
+    if (url.endsWith("/rpc/ea_referral_request_profile_code")) {
+      const body = JSON.parse(String(init.body));
+      storedCodeHash = body.p_code_hash;
+      assert.match(body.p_email_key, /^[a-f0-9]{64}$/);
+      assert.match(body.p_code_hash, /^[a-f0-9]{64}$/);
+      return Response.json({ allowed: true });
+    }
+    if (url === "https://api.resend.com/emails") {
+      sentCode = String(JSON.parse(String(init.body)).text).match(
+        /\b\d{6}\b/,
+      )?.[0];
+      return Response.json({ id: "email-test" });
+    }
+    if (url.endsWith("/rpc/ea_referral_consume_profile_code")) {
+      assert.equal(JSON.parse(String(init.body)).p_code_hash, storedCodeHash);
+      return Response.json({ verified: true });
+    }
+    if (url.includes("ea_referral_applications?")) return Response.json([]);
+    throw new Error(`Unexpected profile verification request: ${url}`);
+  };
+
+  const requestResponse = await requestProfileCode(
+    new Request("https://referral.example.invalid/api/profiles/code", {
+      method: "POST",
+      headers: {
+        origin: "https://referral.example.invalid",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ email: "Alex.Rivera@example.invalid" }),
+    }),
+  );
+  assert.equal(requestResponse.status, 200);
+  const requestBody = await requestResponse.json();
+  assert.equal(requestBody.ok, true);
+  assert.doesNotMatch(requestBody.message, /found a profile/i);
+  assert.match(sentCode, /^\d{6}$/);
+
+  const verifyResponse = await verifyProfileCode(
+    new Request("https://referral.example.invalid/api/profiles/verify", {
+      method: "POST",
+      headers: {
+        origin: "https://referral.example.invalid",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        email: "alex.rivera@example.invalid",
+        code: sentCode,
+      }),
+    }),
+  );
+  assert.equal(verifyResponse.status, 200);
+  const verified = await verifyResponse.json();
+  assert.equal(verified.profile.phone, "+1 555 010 0100");
+  assert.equal(verified.statuses.length, 0);
+  assert.match(
+    verifyResponse.headers.get("set-cookie"),
+    /HttpOnly; SameSite=Lax; Max-Age=1800; Secure/,
+  );
+  assert.equal(
+    calls.some((url) => url.endsWith("/auth/v1/admin/users")),
+    false,
+  );
+  assert.equal(
+    isProfileVerified(
+      "alex.rivera@example.invalid",
+      decodeURIComponent(
+        verifyResponse.headers
+          .get("set-cookie")
+          .split(";")[0]
+          .split("=")
+          .slice(1)
+          .join("="),
+      ),
+    ),
+    true,
+  );
+});
+
+test("profile code requests for unknown emails return the same generic response without email delivery", async () => {
+  configure();
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith("/rpc/ea_referral_claim_public_submission"))
+      return Response.json({ claimed: true });
+    if (url.includes("ea_referral_candidates?")) return Response.json([]);
+    if (url.endsWith("/rpc/ea_referral_request_profile_code")) {
+      assert.equal(JSON.parse(String(init.body)).p_code_hash, null);
+      return Response.json({ allowed: true });
+    }
+    throw new Error(`Unexpected profile code request: ${url}`);
+  };
+  const response = await requestProfileCode(
+    new Request("https://referral.example.invalid/api/profiles/code", {
+      method: "POST",
+      headers: {
+        origin: "https://referral.example.invalid",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ email: "new.person@example.invalid" }),
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    message:
+      "If a saved profile is available, we’ll send a code to prefill it. If no code arrives, continue with your details.",
+  });
+  assert.equal(
+    calls.some((url) => url.includes("api.resend.com")),
+    false,
+  );
+});
+
 test("connected candidate submission accepts a verified resume and persists only through the submission RPC", async () => {
   configure();
-  const candidateId = "00000000-0000-4000-8000-000000000003";
-  const canonicalJobId = "EA:508741";
-  const resumeId = "00000000-0000-4000-8000-000000000011";
   const calls = [];
+  let submissionBody;
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     calls.push(url);
@@ -474,39 +653,15 @@ test("connected candidate submission accepts a verified resume and persists only
         '<html><head><meta property="og:title" content="Gameplay Engineer"><meta property="og:url" content="https://jobs.ea.com/en_US/careers/JobDetail/Gameplay-Engineer/508741"></head><body><article class="article--details"><div class="article__content__view__field field--locations"><div class="article__content__view__field__value">Vancouver, BC</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Role ID</div><div class="article__content__view__field__value">508741</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Worker Type</div><div class="article__content__view__field__value">Full time</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Studio/Department</div><div class="article__content__view__field__value">EA SPORTS</div></div><div>Gameplay Engineer description</div></article></body></html>',
         { headers: { "content-type": "text/html" } },
       );
-    if (url.endsWith("/auth/v1/user"))
-      return Response.json({
-        id: candidateId,
-        email: "candidate@example.invalid",
-        email_confirmed_at: "2026-10-24T00:00:00.000Z",
-      });
-    if (url.includes("ea_referral_applications?")) return Response.json([]);
-    if (url.includes("ea_referral_slots?")) return Response.json([]);
+    if (url.includes("/storage/v1/object/"))
+      return new Response(null, { status: 200 });
     if (url.includes("ea_referral_jobs?")) return Response.json([]);
-    if (url.includes("ea_referral_resumes?"))
-      return Response.json([
-        {
-          id: resumeId,
-          auth_user_id: candidateId,
-          job_id: null,
-          storage_path: `${candidateId}/${resumeId}/resume.pdf`,
-          file_name: "resume.pdf",
-          file_size: 1024,
-          content_type: "application/pdf",
-          version: 1,
-          parser_status: "ready",
-          parsed_fields: {
-            firstName: true,
-            lastName: true,
-            email: true,
-            phone: true,
-          },
-          scan_status: "clean",
-          created_at: new Date().toISOString(),
-        },
-      ]);
-    if (url.endsWith("/rpc/ea_referral_submit_application"))
+    if (url.endsWith("/rpc/ea_referral_claim_public_submission"))
+      return Response.json({ allowed: true });
+    if (url.endsWith("/rpc/ea_referral_submit_public_application")) {
+      submissionBody = JSON.parse(String(init.body));
       return Response.json({ id: "application-created" });
+    }
     throw new Error(`Unexpected provider request: ${url}`);
   };
   const response = await submitApplication(
@@ -514,28 +669,8 @@ test("connected candidate submission accepts a verified resume and persists only
       method: "POST",
       headers: {
         origin: "https://referral.example.invalid",
-        "content-type": "application/json",
-        authorization: "Bearer signed.jwt.token",
       },
-      body: JSON.stringify({
-        canonicalJobId,
-        candidate: {
-          firstName: "Alex",
-          lastName: "Rivera",
-          email: "candidate@example.invalid",
-          phone: "+1 555 010 0100",
-          country: "Canada",
-          relationship: "professional_network",
-        },
-        relationship: "professional_network",
-        eligibility: {
-          previouslyApplied: false,
-          previouslyReferred: false,
-          knowsOwner: false,
-          inListedLocation: true,
-        },
-        resumeId,
-      }),
+      body: publicApplicationForm(),
     }),
   );
   assert.equal(response.status, 201);
@@ -545,8 +680,16 @@ test("connected candidate submission accepts a verified resume and persists only
     existing: false,
   });
   assert.ok(
-    calls.some((url) => url.endsWith("/rpc/ea_referral_submit_application")),
+    calls.some((url) =>
+      url.endsWith("/rpc/ea_referral_submit_public_application"),
+    ),
   );
+  assert.equal(
+    submissionBody.p_input.candidate.email,
+    "alex.rivera@example.invalid",
+  );
+  assert.equal(submissionBody.p_input.profileVerified, false);
+  assert.equal(submissionBody.p_input.resume.parserStatus, "ready");
   assert.ok(calls.some((url) => url.startsWith("https://jobs.ea.com/")));
   assert.ok(
     calls
@@ -563,16 +706,15 @@ test("a duplicate candidate request returns its existing application without ano
     calls.push(url);
     if (url.startsWith("https://jobs.ea.com/"))
       return officialEaFixture(url, init);
-    if (url.endsWith("/auth/v1/user"))
-      return Response.json({
-        id: OTHER_ID,
-        email: "candidate@example.invalid",
-        email_confirmed_at: "2026-10-24T00:00:00.000Z",
-      });
-    if (url.includes("ea_referral_jobs?"))
-      return Response.json([{ id: "00000000-0000-4000-8000-000000000010" }]);
-    if (url.includes("ea_referral_applications?"))
-      return Response.json([{ id: "existing-application" }]);
+    if (url.includes("/storage/v1/object/"))
+      return new Response(null, { status: 200 });
+    if (url.includes("ea_referral_jobs?")) return Response.json([]);
+    if (url.endsWith("/rpc/ea_referral_claim_public_submission"))
+      return Response.json({ allowed: true });
+    if (url.endsWith("/rpc/ea_referral_submit_public_application"))
+      return Response.json({ id: "existing-application", existing: true });
+    if (url.includes("/storage/v1/object/"))
+      return new Response(null, { status: 200 });
     throw new Error(`Unexpected duplicate check request: ${url}`);
   };
   const response = await submitApplication(
@@ -580,10 +722,8 @@ test("a duplicate candidate request returns its existing application without ano
       method: "POST",
       headers: {
         origin: "https://referral.example.invalid",
-        "content-type": "application/json",
-        authorization: "Bearer signed.jwt.token",
       },
-      body: JSON.stringify({ canonicalJobId: "EA:508741" }),
+      body: publicApplicationForm(),
     }),
   );
   const duplicateResult = await response.json();
@@ -595,8 +735,10 @@ test("a duplicate candidate request returns its existing application without ano
   });
   assert.ok(calls.some((url) => url.includes("jobs.ea.com")));
   assert.equal(
-    calls.some((url) => url.includes("/rpc/ea_referral_submit_application")),
-    false,
+    calls.some((url) =>
+      url.includes("/rpc/ea_referral_submit_public_application"),
+    ),
+    true,
   );
 });
 
@@ -608,19 +750,10 @@ test("a reserved referral slot blocks a new submission before upload or persiste
     calls.push(url);
     if (url.startsWith("https://jobs.ea.com/"))
       return officialEaFixture(url, init);
-    if (url.endsWith("/auth/v1/user"))
-      return Response.json({
-        id: OTHER_ID,
-        email: "candidate@example.invalid",
-        email_confirmed_at: "2026-10-24T00:00:00.000Z",
-      });
     if (url.includes("ea_referral_jobs?"))
       return Response.json([{ id: "00000000-0000-4000-8000-000000000010" }]);
-    if (url.includes("ea_referral_applications?")) return Response.json([]);
     if (url.includes("ea_referral_slots?"))
       return Response.json([{ status: "reserved" }]);
-    if (url.includes("ea_referral_resumes?")) return Response.json([]);
-    if (url.includes("ea_referral_supporting_files?")) return Response.json([]);
     throw new Error(`Unexpected filled-slot request: ${url}`);
   };
   const response = await submitApplication(
@@ -628,34 +761,20 @@ test("a reserved referral slot blocks a new submission before upload or persiste
       method: "POST",
       headers: {
         origin: "https://referral.example.invalid",
-        "content-type": "application/json",
-        authorization: "Bearer signed.jwt.token",
       },
-      body: JSON.stringify({
-        canonicalJobId: "EA:508741",
-        candidate: {
-          firstName: "Alex",
-          lastName: "Rivera",
-          email: "candidate@example.invalid",
-          phone: "+1 555 010 0100",
-          country: "Canada",
-          relationship: "professional_network",
-        },
-        relationship: "professional_network",
-        eligibility: {
-          previouslyApplied: false,
-          previouslyReferred: false,
-          knowsOwner: false,
-          inListedLocation: true,
-        },
-        resumeId: "00000000-0000-4000-8000-000000000011",
-      }),
+      body: publicApplicationForm(),
     }),
   );
   assert.equal(response.status, 409);
   assert.match((await response.json()).message, /being prepared/i);
   assert.equal(
-    calls.some((url) => url.includes("/rpc/ea_referral_submit_application")),
+    calls.some((url) =>
+      url.includes("/rpc/ea_referral_submit_public_application"),
+    ),
+    false,
+  );
+  assert.equal(
+    calls.some((url) => url.includes("/storage/v1/object/")),
     false,
   );
   assert.ok(calls.some((url) => url.startsWith("https://jobs.ea.com")));
@@ -825,17 +944,14 @@ test("a candidate cannot submit for another role after an application exists", a
   };
   const repository = new SupabaseReferralRepository();
   await assert.rejects(
-    repository.createApplication(
-      { jobId: "EA:508741", resumeId: "00000000-0000-4000-8000-000000000020" },
-      OTHER_ID,
-    ),
+    repository.createApplication({ jobId: "EA:508741" }),
     (error) => {
       assert.equal(error.status, 409);
       assert.match(error.message, /already applied for another EA role/i);
       return true;
     },
   );
-  assert.equal(requestBody.p_actor_id, OTHER_ID);
+  assert.equal(requestBody.p_actor_id, undefined);
   assert.equal(requestBody.p_input.jobId, "EA:508741");
 });
 

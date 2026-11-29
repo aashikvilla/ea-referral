@@ -226,14 +226,23 @@ export class SupabaseReferralRepository implements ReferralRepository {
         const appliedForAnotherRole =
           providerCode === "23505" &&
           providerMessage === "candidate_already_applied_for_another_role";
-        const status =
-          providerCode === "23505"
+        const publicSubmissionRateLimited =
+          providerCode === "23505" &&
+          providerMessage === "public_submission_rate_limited";
+        const profileVerificationRequired =
+          providerCode === "23505" &&
+          providerMessage === "profile_verification_required";
+        const status = publicSubmissionRateLimited
+          ? 429
+          : profileVerificationRequired
             ? 409
-            : providerCode === "P0002"
-              ? 404
-              : providerCode === "22023"
-                ? 400
-                : 503;
+            : providerCode === "23505"
+              ? 409
+              : providerCode === "P0002"
+                ? 404
+                : providerCode === "22023"
+                  ? 400
+                  : 503;
         const code =
           status === 409
             ? "conflict"
@@ -242,15 +251,19 @@ export class SupabaseReferralRepository implements ReferralRepository {
               : status === 400
                 ? "invalid_request"
                 : "unavailable";
-        const message = appliedForAnotherRole
-          ? "You already applied for another EA role. Continue with your existing request."
-          : status === 409
-            ? "The requested change conflicts with current referral data."
-            : status === 404
-              ? "The requested record was not found."
-              : status === 400
-                ? "The request violates a referral workflow rule."
-                : "The data service is temporarily unavailable.";
+        const message = publicSubmissionRateLimited
+          ? "There have been too many request attempts from this connection. Please wait before trying again."
+          : profileVerificationRequired
+            ? "Verify this email with a one-time code before continuing with your saved profile. You can edit your details and try again."
+            : appliedForAnotherRole
+              ? "You already applied for another EA role. Continue with your existing request."
+              : status === 409
+                ? "The requested change conflicts with current referral data."
+                : status === 404
+                  ? "The requested record was not found."
+                  : status === 400
+                    ? "The request violates a referral workflow rule."
+                    : "The data service is temporarily unavailable.";
         throw new ApiError(status, code, message);
       }
       return parsed;
@@ -716,21 +729,9 @@ export class SupabaseReferralRepository implements ReferralRepository {
 
   async createApplication(
     input: VerifiedApplicationInput,
-    actorId: string,
   ): Promise<{ id: string; existing?: boolean }> {
-    if (
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        input.resumeId,
-      )
-    )
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "A verified resume upload is required.",
-      );
     const value = obj(
-      await this.rpc("ea_referral_submit_application", {
-        p_actor_id: actorId,
+      await this.rpc("ea_referral_submit_public_application", {
         p_input: input,
       }),
     );
@@ -741,6 +742,47 @@ export class SupabaseReferralRepository implements ReferralRepository {
         "Application submission could not be completed.",
       );
     return { id: value.id, existing: value.existing === true };
+  }
+
+  async requestProfileCode(
+    emailKey: string,
+    codeHash: string | null,
+  ): Promise<boolean> {
+    const value = await this.rpc("ea_referral_request_profile_code", {
+      p_email_key: emailKey,
+      p_code_hash: codeHash,
+    });
+    return value === true || obj(value).allowed === true;
+  }
+
+  async consumeProfileCode(
+    emailKey: string,
+    codeHash: string,
+  ): Promise<boolean> {
+    const value = await this.rpc("ea_referral_consume_profile_code", {
+      p_email_key: emailKey,
+      p_code_hash: codeHash,
+    });
+    return value === true || obj(value).verified === true;
+  }
+
+  async getCandidateProfileByEmail(email: string): Promise<Candidate | null> {
+    const rows = await this.rows(
+      `ea_referral_candidates?select=id,first_name,last_name,email,phone,country,current_title,current_company,relationship&email=eq.${queryValue(email.trim().toLowerCase())}&limit=1`,
+    );
+    return rows[0] ? toCandidate(rows[0]) : null;
+  }
+
+  async claimPublicSubmissionAttempt(rateLimitKey: string): Promise<void> {
+    const value = await this.rpc("ea_referral_claim_public_submission", {
+      p_rate_limit_key: rateLimitKey,
+    });
+    if (value === false || obj(value).allowed === false)
+      throw new ApiError(
+        429,
+        "conflict",
+        "There have been too many request attempts from this connection. Please wait before trying again.",
+      );
   }
 
   async updateApplication(
@@ -891,6 +933,47 @@ export class SupabaseReferralRepository implements ReferralRepository {
         jobTitle: titles.get(text(row.job_id)) ?? "EA role",
         ...(status === "correction_required" || status === "needs_clarification"
           ? { eligibility }
+          : {}),
+      };
+    });
+  }
+
+  async listCandidateStatusesByEmail(
+    email: string,
+  ): Promise<CandidateStatusSummary[]> {
+    const candidate = await this.getCandidateProfileByEmail(email);
+    if (!candidate) return [];
+    const apps = await this.rows(
+      `ea_referral_applications?select=id,job_id,status,submitted_at,eligibility&candidate_id=eq.${queryValue(candidate.id)}&order=submitted_at.desc`,
+    );
+    if (!apps.length) return [];
+    const ids = [
+      ...new Set(apps.map((row) => text(row.job_id)).filter(Boolean)),
+    ];
+    const jobs = await this.rows(
+      `ea_referral_jobs?select=id,title&id=in.(${ids.map(queryValue).join(",")})`,
+    );
+    const titles = new Map(jobs.map((job) => [text(job.id), text(job.title)]));
+    return apps.map((row) => {
+      const status = text(row.status, "submitted") as ApplicationStatus;
+      const eligibilityRow = obj(row.eligibility);
+      return {
+        id: text(row.id),
+        jobId: text(row.job_id),
+        status,
+        submittedAt: text(row.submitted_at),
+        jobTitle: titles.get(text(row.job_id)) ?? "EA role",
+        ...(status === "correction_required" || status === "needs_clarification"
+          ? {
+              eligibility: {
+                previouslyApplied: boolOrNull(eligibilityRow.previouslyApplied),
+                previouslyReferred: boolOrNull(
+                  eligibilityRow.previouslyReferred,
+                ),
+                knowsOwner: bool(eligibilityRow.knowsOwner),
+                inListedLocation: boolOrNull(eligibilityRow.inListedLocation),
+              },
+            }
           : {}),
       };
     });

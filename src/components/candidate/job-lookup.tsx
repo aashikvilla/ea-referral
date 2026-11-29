@@ -14,9 +14,13 @@ type ListingAvailability = {
   referralState?: "available" | "reserved" | "confirmed";
 };
 
-export function JobLookup() {
+const HANDOFF_KEY = "ea-referral-intake-start";
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
   const router = useRouter();
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initialJobId);
+  const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState<"error" | "info">("error");
   const [checking, setChecking] = useState(false);
@@ -30,9 +34,17 @@ export function JobLookup() {
     event.preventDefault();
     setMessage("");
     const canonicalJobId = normalizeCanonicalJobId(value);
+    const normalizedEmail = email.trim().toLowerCase();
     if (!canonicalJobId) {
       showMessage(
         "Enter an EA job ID or a valid EA Careers listing link.",
+        "error",
+      );
+      return;
+    }
+    if (!EMAIL.test(normalizedEmail) || normalizedEmail.length > 254) {
+      showMessage(
+        "Enter the email address you want to use for this request.",
         "error",
       );
       return;
@@ -41,7 +53,7 @@ export function JobLookup() {
 
     setChecking(true);
     setTone("info");
-    setMessage("Checking the listing…");
+    setMessage("Checking EA Careers…");
     try {
       const response = await fetch("/api/jobs/availability", {
         method: "POST",
@@ -58,28 +70,28 @@ export function JobLookup() {
         !["open", "closed", "unknown"].includes(result.status)
       ) {
         showMessage(
-          "Requests aren’t available right now. Please try again later.",
+          "I couldn’t verify this opening right now. No request was created. Please try again or check EA Careers.",
           "info",
         );
         return;
       }
       if (result.status === "unknown" || result.source !== "official") {
         showMessage(
-          "I couldn’t confirm whether this role is still listed. Retry the check or visit EA Careers.",
+          "I couldn’t confirm whether this opening is still listed. No request was created. Retry the check or visit EA Careers.",
           "info",
         );
         return;
       }
       if (result.status === "closed") {
         showMessage(
-          "This role may have closed or been removed from EA Careers. No request was created.",
+          "This opening may have closed or been removed. Contact the person who shared this link for a current job ID, then come back. No request was created.",
           "info",
         );
         return;
       }
       if (result.referralState === "confirmed") {
         showMessage(
-          "Hey! I’ve already referred someone for this position, and I’m only referring one person per role. Feel free to reach out to someone else at EA on LinkedIn. All the best!",
+          "I’ve already referred someone for this role and can refer one person per role. Please contact another EA employee about a referral.",
           "info",
         );
         return;
@@ -92,7 +104,40 @@ export function JobLookup() {
         return;
       }
 
-      router.push(`/referral/${encodeURIComponent(canonicalJobId)}`);
+      let codeRequested = false;
+      let codeMessage = "";
+      try {
+        const codeResponse = await fetch("/api/profiles/code", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: normalizedEmail }),
+        });
+        const codeResult = await codeResponse.json();
+        if (codeResponse.ok) {
+          codeRequested = true;
+          codeMessage = codeResult.message;
+        } else {
+          codeMessage =
+            codeResult.message ||
+            "Profile prefill is unavailable. You can continue with the form.";
+        }
+      } catch {
+        codeMessage =
+          "Profile prefill is unavailable. You can continue with the form.";
+      }
+
+      sessionStorage.setItem(
+        HANDOFF_KEY,
+        JSON.stringify({
+          canonicalJobId,
+          email: normalizedEmail,
+          codeRequested,
+          codeMessage,
+        }),
+      );
+      router.push(`/referral/${canonicalJobId.slice(3)}`);
     } catch {
       showMessage(
         "I couldn’t verify this listing. Please try again later.",
@@ -105,27 +150,39 @@ export function JobLookup() {
 
   return (
     <div>
-      <form
-        onSubmit={resolve}
-        className="flex flex-col gap-2 sm:flex-row"
-        aria-busy={checking}
-      >
-        <label className="sr-only" htmlFor="job-lookup">
-          EA Careers URL or job ID
+      <form onSubmit={resolve} className="grid gap-3" aria-busy={checking}>
+        <label className="block text-sm font-semibold text-[#294c78]">
+          EA job ID or Careers link
+          <input
+            className="mt-2 min-h-12 w-full rounded-2xl border border-[#cfdae8] bg-white px-4 text-sm font-normal text-[#233a58] transition outline-none placeholder:text-[#8797aa] focus:border-[#4981d4] focus:ring-4 focus:ring-[#e8f1ff]"
+            value={value}
+            onChange={(event) => {
+              setValue(event.target.value);
+              setMessage("");
+            }}
+            placeholder="For example, 216652"
+            inputMode="url"
+            autoComplete="off"
+            required
+          />
         </label>
-        <input
-          id="job-lookup"
-          className="min-h-12 min-w-0 flex-1 rounded-2xl border border-[#cfdae8] bg-white px-4 text-sm text-[#233a58] transition outline-none placeholder:text-[#8797aa] focus:border-[#4981d4] focus:ring-4 focus:ring-[#e8f1ff] sm:rounded-full sm:px-5"
-          value={value}
-          onChange={(event) => {
-            setValue(event.target.value);
-            setMessage("");
-          }}
-          placeholder="EA Careers link or job ID"
-          inputMode="url"
-        />
+        <label className="block text-sm font-semibold text-[#294c78]">
+          Email address
+          <input
+            className="mt-2 min-h-12 w-full rounded-2xl border border-[#cfdae8] bg-white px-4 text-sm font-normal text-[#233a58] transition outline-none placeholder:text-[#8797aa] focus:border-[#4981d4] focus:ring-4 focus:ring-[#e8f1ff]"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setMessage("");
+            }}
+            placeholder="you@example.com"
+            required
+          />
+        </label>
         <button
-          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#2456c7] px-6 text-sm font-semibold text-white transition hover:bg-[#1b46aa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] disabled:cursor-wait disabled:opacity-70 sm:rounded-full"
+          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#2456c7] px-6 text-sm font-semibold text-white transition hover:bg-[#1b46aa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] disabled:cursor-wait disabled:opacity-70 sm:w-fit sm:rounded-full"
           type="submit"
           disabled={checking}
         >
@@ -135,7 +192,7 @@ export function JobLookup() {
               className="size-3 rounded-full border-2 border-white/50 border-t-white motion-safe:animate-spin"
             />
           )}
-          {checking ? "Checking…" : "Check role"}
+          {checking ? "Checking…" : "Check role and continue"}
         </button>
       </form>
       {message && (
@@ -146,7 +203,7 @@ export function JobLookup() {
           {message}
         </p>
       )}
-      {(message.includes("Careers") ||
+      {(message.includes("EA Careers") ||
         message.includes("closed or been removed")) && (
         <a
           className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-[#2456c7] underline underline-offset-4"
@@ -159,7 +216,7 @@ export function JobLookup() {
       )}
       {checking && (
         <span className="sr-only" role="status">
-          Checking current listing availability.
+          Checking the live EA listing.
         </span>
       )}
     </div>

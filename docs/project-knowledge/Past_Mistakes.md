@@ -27,3 +27,19 @@ On Windows, `next upgrade --revision latest` failed with `spawn npx ENOENT` even
 ## Per-role duplicate checks do not enforce one request per candidate
 
 Checking `(candidate, job)` only prevents duplicate submissions for that role. When product policy limits a verified candidate to one submitted role, enforce the different-role check inside the candidate-locked database transaction so parallel requests cannot bypass it.
+
+## Email-code endpoints need an IP limit as well as an email limit
+
+Per-email throttling alone allows an attacker to request codes for many known addresses from one connection. Apply a shared per-IP request cap before looking up profiles or sending codes, and keep the response generic.
+
+## Vercel Production secrets cannot be assumed available to local CLI subprocesses
+
+`vercel env run` from the linked repository can load local `.env.local` and `.env` values, while Production Secret values may be omitted from the downloaded environment. Do not assume the subprocess is using the Production secret. For cross-provider configuration, check source scope without printing values and have the operator set a write-only secret directly in the receiving provider when it cannot be transferred safely.
+
+## A zero-cost project quote does not guarantee a free project slot
+
+Supabase quoted a new project at $0/month, but creation was rejected because the Free organization already had its two allowed active projects. Check both the quote and active-project quota before provisioning; do not pause or delete another app to make room without authorization. On Free, omit `--size` because the provider rejects explicit compute-size selection.
+
+## Global Auth signup restrictions must follow account-free candidate release
+
+The current production candidate submission route calls `requireUser`, so disabling hosted Auth signups before deploying the account-free intake flow blocks new candidates. Keep `enable_signup=false` local during development; apply hosted `disable_signup=true` only after the replacement flow is deployed and verified. A request-level `create_user:false` is narrower and does not disable other signup endpoints.

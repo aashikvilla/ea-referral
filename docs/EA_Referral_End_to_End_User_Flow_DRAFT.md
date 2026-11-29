@@ -1,20 +1,20 @@
 # EA Referral Assistant: End-to-End User Flow
 
-**Status:** Updated flow — latest owner clarification and cross-role duplicate rule are implemented; production database migrations are applied
-**Date:** 27 November 2026  
+**Status:** Updated flow — account-free email identity and optional saved-profile prefill are implemented; production migration applied, app deployment pending
+**Date:** 28 November 2026
 **Audience:** Product owner and implementing engineer
 
-> This flow supersedes the prior November 27 draft and conflicts in the PRD. Code and Supabase migrations implement the live-listing persistence boundary and one-submitted-role-per-candidate rule. The changes are deployed to the production app.
+> This flow supersedes the prior November 27 draft and conflicts in the PRD. The production database enforces email identity and the one-submitted-role-per-candidate rule. The updated app flow is not deployed yet.
 
 ## 1. Product goal and rules
 
-A candidate provides an EA job ID or official EA Careers listing URL. The assistant checks EA's live listing before asking for candidate information. It proceeds only when the current official listing can be verified as open and the referral slot is available. A closed listing or an inconclusive check does not create a referral request.
+A candidate enters an EA job ID or official EA Careers listing URL and the email they want to use. The assistant checks EA's live listing before checking for saved profile details or asking for other personal information. It proceeds only when the current official listing can be verified as open and the referral slot is available. A closed listing or an inconclusive check does not create a referral request.
 
 Rules:
 
 1. **Check EA live on every job lookup.** Do not use a previously stored availability value or an owner-entered override to skip the live check.
 2. **Do not create a job row for a lookup, a closed role, an unknown result, or an abandoned form.** The canonical job ID stays in the request/browser flow only until an application is accepted.
-3. **Create or reuse the job record only as part of the first accepted candidate submission for that role.** Other candidates for that same role link to the same job record for comparison and slot coordination. A verified candidate account may have only one submitted role.
+3. **Create or reuse the job record only as part of the first accepted candidate submission for that role.** Other candidates for that same role link to the same job record for comparison and slot coordination. A normalized candidate email may have only one submitted role.
 4. **Recheck EA live at final submission.** Recheck the database slot and duplicate state in the same finalization path. If the listing has closed, the service is unavailable, the slot has changed, or the candidate already submitted another role, do not accept a new application.
 5. **Unknown means “couldn’t verify,” not open or closed.** Explain how to check directly on EA Careers and offer retry.
 6. **Show official EA links in all listing outcomes.** Link to the role-specific EA page when the ID is valid, and show the general [EA Careers portal](https://jobs.ea.com/en_US/careers) as a fallback.
@@ -26,8 +26,8 @@ Rules:
 
 ```mermaid
 flowchart TD
-  A[Open assistant or shared referral link] --> B[Enter EA job ID or official EA Careers URL]
-  B --> C{Input is a supported EA job ID or URL?}
+  A[Open assistant or shared referral link] --> B[Enter EA job ID and email]
+  B --> C{Job ID is supported and email is valid?}
   C -->|No| C1[Explain accepted format; no external request or database write]
   C -->|Yes| D[Server checks the current official EA listing]
   D --> E{Can current status be established?}
@@ -39,24 +39,29 @@ flowchart TD
   H --> J{Existing submitted referral slot?}
   J -->|Confirmed| K[Explain this referral slot is filled; no new request]
   J -->|Reserved| L[Explain intake is temporarily paused; no new request]
-  J -->|No| M[Show eligibility checks]
-  M --> N{Candidate is eligible to continue under configured policy?}
-  N -->|No / needs owner clarification| O[Show reason or owner contact path; no request saved]
-  N -->|Yes| P[Verify candidate email and collect minimum details]
-  P --> Q[Check resume and optional evidence]
-  Q --> R[Show complete review and privacy / no-guarantee notice]
-  R --> S[Candidate submits]
-  S --> T[Recheck live listing, slot, and duplicate state]
-  T -->|Any check fails| U[Explain outcome; keep no accepted application; offer EA links]
-  T -->|All checks pass| V[Persist application and linked job together]
-  V --> W[Confirm receipt and give candidate private status access]
-  W --> X[Owner reviews and compares applicants]
-  X --> Y[Owner reserves one candidate and manually submits via EA portal]
-  Y --> Z{Owner confirms EA submission succeeded?}
-  Z -->|No| AA[Keep request under review or release reservation with an update]
-  Z -->|Yes| AB[Record confirmed referral and prepare candidate updates]
-  AB --> AC[Owner previews and approves notification sends]
-  AC --> AD[Show actual send result; preserve status if delivery fails]
+  J -->|No| M[Check for saved profile and send a code if available]
+  M --> N{Candidate verifies code for prefill?}
+  N -->|Yes| P[Prefill saved details]
+  N -->|No / skip| P1[Continue with blank details]
+  P --> Q[Show eligibility checks and collect details]
+  P1 --> Q
+  Q --> R{Eligible to continue under configured policy?}
+  R -->|No / needs owner clarification| O[Show reason or owner contact path; no request saved]
+  R -->|Yes| S[Check resume and optional evidence]
+  S --> T[Show complete review and privacy / no-guarantee notice]
+  T --> U[Candidate submits]
+  U --> V[Recheck live listing, slot, and duplicate state]
+  V -->|Any check fails| W[Explain outcome; save no accepted application; offer EA links]
+  V -->|All checks pass| X[Persist application and linked job together]
+  X --> Y[Confirm receipt and tell candidate the owner will review]
+  Y --> Z[Owner reviews and compares applicants by job]
+  Z --> AA[Owner accepts or rejects with a review reason]
+  AA --> AB[Owner reserves one candidate and manually submits via EA portal]
+  AB --> AC{Owner confirms EA submission succeeded?}
+  AC -->|No| AD[Keep request under review or release reservation with an update]
+  AC -->|Yes| AE[Record confirmed referral and prepare candidate updates]
+  AE --> AF[Owner previews and approves notification sends]
+  AF --> AG[Show actual send result; preserve status if delivery fails]
 ```
 
 ## 3. Detailed candidate flow
@@ -120,16 +125,16 @@ Ask only after the role is verified open and the slot is available. Use the curr
 
 Every intentional stop offers a way back to the official listing and [EA Careers](https://jobs.ea.com/en_US/careers) where useful. Do not persist candidate answers for a request that was never submitted. Anonymous aggregate funnel measurement must not include a durable job ID before submission.
 
-### 3.5 Email verification and candidate details
+### 3.5 Email and saved-profile prefill
 
-The candidate verifies control of their email address before submitting personal information. The owner-only review and another candidate's records remain inaccessible to them.
+Candidate applications do not require an account or email code. After the live role check, the server looks for a saved profile by normalized email and sends a one-time code if one exists. The response and message stay generic. The candidate can use a valid code to prefill or skip prefill and enter details manually. Status access still requires a one-time email code.
 
-- Valid, unexpired one-time code: continue.
-- Incorrect or expired code: explain and allow a bounded retry/resend; no job or application row is created.
-- Auth provider or email delivery unavailable: explain that sign-in is temporarily unavailable and preserve no secret or application record. The candidate can return later and recheck the role.
-- Existing verified account with a submitted application for this same role: after verifying identity, open that candidate's existing status rather than create a duplicate.
+- Valid, unexpired one-time code: prefill saved details; show the short message asking the candidate to review and update them.
+- Incorrect or expired code: explain and allow a bounded retry/resend; the candidate can continue entering details manually.
+- Email delivery unavailable: explain that prefill/status verification is unavailable; a new candidate can still complete the form without prefill.
+- Existing email with a submitted application for this same role: return the existing application rather than create a duplicate. Require email-code verification before showing status or saved profile data.
 
-Collect only the fields needed for the referral request and current EA form mapping: first and last name, verified email, phone, country, current title/company if required, relationship to the owner, and eligibility answers. State who reviews it, how it is used, and that submitting does not guarantee referral or employment.
+Collect only the fields needed for the referral request and current EA form mapping: first and last name, email, phone, country, current title/company if required, relationship to the owner, and eligibility answers. The resume email must match the form email. State who reviews it, how it is used, and that submitting does not guarantee referral or employment.
 
 ### 3.6 Resume and optional supporting evidence
 
@@ -177,7 +182,7 @@ If a listing closes in the tiny interval after the final live check but before t
 
 After confirmed persistence, show a receipt with the role title/ID, submission time, and a private route for the signed-in candidate to see only their own status. The message says the request is received and pending owner review; it does not say an EA referral was submitted.
 
-- If the browser closes after success, the candidate can sign in again and view the same application.
+- If the browser closes after success, the candidate can request an email code on the status page and view the same application after verification.
 - If notification delivery is configured, report an email as sent only after the provider confirms it. If delivery fails, retain the application/status and show a safe retry/support path.
 - The candidate can request correction only through the authenticated, owner-approved correction flow. Resume replacement invalidates the previous evidence assessment.
 - A verified deletion request follows the configured data deletion policy; it does not silently erase referral/audit records that must be retained. The retention rules need owner/legal review.
@@ -246,7 +251,7 @@ The working branch now:
 - records aggregate funnel events without attaching a job ID before submission; and
 - reports confirmed/reserved slots after live lookup and rechecks duplicates and slot state before commit.
 
-**Remaining release checks:** verify staged-file retention/cleanup and complete authenticated browser testing of candidate sign-in, upload, final submission, same-role retry, different-role rejection, status, AI assessment, and owner comparison. The production browser check is blocked on a candidate email inbox and two test resumes. The configured owner account already exists. The owner asked to keep the current relationship choices and use the label “How are we related?”; they are owner-approved, not independently verified as EA's exact list.
+**Remaining release checks:** apply and verify the email-identity migration, configure Resend for profile codes, and complete connected browser testing of public submission, same-role retry, different-role rejection, status-code access, AI assessment, and owner comparison. Use synthetic resumes only. The configured owner account already exists. The owner asked to keep the current relationship choices and use the label “How are we related?”; they are owner-approved, not independently verified as EA's exact list.
 
 Live source proof: official EA lookup for [job 216652](https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/216652) returned an exact current search result and matching Role ID, title, and location. The checker returned `open` for that listing during this session.
 

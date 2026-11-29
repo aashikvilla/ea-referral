@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  startTransition,
   useState,
   useEffect,
   type ChangeEvent,
@@ -8,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import { useWorkspace } from "@/lib/workspace";
 import type { EligibilityAnswers, Job, Relationship } from "@/lib/domain/types";
 import { normalizeCanonicalJobId } from "@/lib/domain/validation";
 import {
@@ -18,6 +18,7 @@ import {
 import { CandidateShell, Eyebrow } from "./candidate-shell";
 
 type Step =
+  | "identity"
   | "eligibility"
   | "details"
   | "resume"
@@ -45,7 +46,6 @@ const relationshipOptions = [
 ] as const;
 
 export function IntakeFlow({ jobId }: { jobId: string }) {
-  const { session, loading, error: workspaceError } = useWorkspace();
   const canonicalJobId = normalizeCanonicalJobId(jobId);
   const [listingLoading, setListingLoading] = useState(Boolean(canonicalJobId));
   const [listingError, setListingError] = useState(
@@ -62,18 +62,22 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     status: "open" | "closed" | "unknown";
     referralState: "available" | "reserved" | "confirmed";
   } | null>(null);
-  const [step, setStep] = useState<Step>("eligibility");
+  const [step, setStep] = useState<Step>("identity");
   const [error, setError] = useState("");
   const [submittedId, setSubmittedId] = useState("");
   const [stopReason, setStopReason] = useState<StopReason>("already_applied");
   const [localResume, setLocalResume] = useState<LocalFile | null>(null);
-  const [resumeId, setResumeId] = useState<string | null>(null);
+  const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [resumeReadiness, setResumeReadiness] = useState<{
     ready: boolean;
     missingFields: string[];
     parserStatus: string;
   } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [profileCode, setProfileCode] = useState("");
+  const [profileCodeRequested, setProfileCodeRequested] = useState(false);
+  const [profileCodeMessage, setProfileCodeMessage] = useState("");
+  const [profileVerified, setProfileVerified] = useState(false);
   const [showcaseChoice, setShowcaseChoice] = useState<"yes" | "no" | "">("");
   const [returnToReview, setReturnToReview] = useState(false);
   const [note, setNote] = useState("");
@@ -81,6 +85,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
   const [extraFiles, setExtraFiles] = useState<(LocalFile & { id?: string })[]>(
     [],
   );
+  const [extraFileObjects, setExtraFileObjects] = useState<File[]>([]);
   const [eligibilityAnswered, setEligibilityAnswered] = useState({
     previouslyApplied: false,
     previouslyReferred: false,
@@ -104,6 +109,38 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     relationship: "professional_network" as Relationship,
   });
   const heardFrom = "Personal referral link · source details are not collected";
+
+  useEffect(() => {
+    try {
+      const handoff = sessionStorage.getItem("ea-referral-intake-start");
+      if (!handoff) return;
+      sessionStorage.removeItem("ea-referral-intake-start");
+      const value = JSON.parse(handoff) as {
+        canonicalJobId?: unknown;
+        email?: unknown;
+        codeRequested?: unknown;
+        codeMessage?: unknown;
+      };
+      if (
+        value.canonicalJobId !== canonicalJobId ||
+        typeof value.email !== "string" ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email)
+      )
+        return;
+      startTransition(() => {
+        setCandidate((current) => ({
+          ...current,
+          email: value.email as string,
+        }));
+        setProfileCodeRequested(value.codeRequested === true);
+        setProfileCodeMessage(
+          typeof value.codeMessage === "string" ? value.codeMessage : "",
+        );
+      });
+    } catch {
+      sessionStorage.removeItem("ea-referral-intake-start");
+    }
+  }, [canonicalJobId]);
 
   useEffect(() => {
     let active = true;
@@ -172,73 +209,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         } as Job)
       : null;
 
-  useEffect(() => {
-    if (!listing || !session?.user?.id) return;
-    void fetch("/api/analytics/intake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ event: "candidate_role_view" }),
-    }).catch(() => undefined);
-  }, [listing, session?.user?.id]);
-
   const totalExtras = extraFiles.reduce((sum, file) => sum + file.size, 0);
-  if (loading)
-    return (
-      <CandidateShell>
-        <section
-          className="mx-auto max-w-3xl px-5 py-16 sm:px-8"
-          aria-busy="true"
-        >
-          <CandidateGuide
-            mood="checking"
-            layout="compact"
-            title="Checking request availability."
-            message="I’ll confirm the request service is ready before asking for any details."
-          />
-        </section>
-      </CandidateShell>
-    );
-  if (workspaceError)
-    return (
-      <CandidateShell>
-        <section className="mx-auto max-w-3xl px-5 py-12 sm:px-8">
-          <CandidateGuide
-            mood="unavailable"
-            layout="compact"
-            title="Requests aren’t available yet."
-            message="Please try again later. No request was created."
-          />
-          <Link
-            className="mt-7 inline-flex min-h-11 items-center rounded-full bg-[#2456c7] px-5 text-sm font-semibold text-white"
-            href="/"
-          >
-            Back home
-          </Link>
-        </section>
-      </CandidateShell>
-    );
-  if (!session?.user)
-    return (
-      <CandidateShell>
-        <section className="mx-auto max-w-3xl px-5 py-16 sm:px-8">
-          <Eyebrow>Verified candidate sign in</Eyebrow>
-          <h1 className="mt-4 font-serif text-4xl text-[#142b4b]">
-            Sign in before sharing your details.
-          </h1>
-          <p className="mt-4 max-w-2xl leading-7 text-[#526174]">
-            Your email must be verified so this request and its status can be
-            linked to your private account.
-          </p>
-          <Link
-            className="mt-7 inline-flex rounded-full bg-[#142b4b] px-5 py-3 text-sm font-semibold text-white"
-            href={`/sign-in?next=${encodeURIComponent(`/referral/${jobId}`)}`}
-          >
-            Verify your email
-          </Link>
-        </section>
-      </CandidateShell>
-    );
   if (listingLoading)
     return (
       <CandidateShell>
@@ -293,8 +264,10 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         : null;
   const slotClosed = Boolean(slot);
   const unknown = false;
-  const stopAtStart = step === "eligibility" && slotClosed;
+  const stopAtStart =
+    (step === "identity" || step === "eligibility") && slotClosed;
   const stepIndex = [
+    "identity",
     "eligibility",
     "details",
     "resume",
@@ -306,8 +279,9 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       ? 100
       : step === "stopped"
         ? 0
-        : Math.max(10, Math.round(((stepIndex + 1) / 5) * 100));
+        : Math.max(10, Math.round(((stepIndex + 1) / 6) * 100));
   const stepNames = [
+    "Email",
     "Quick checks",
     "Your details",
     "Resume",
@@ -319,13 +293,18 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       ? "submitted"
       : step === "stopped" || stopAtStart || unknown
         ? "unavailable"
-        : step === "resume" && uploading
+        : (step === "identity" || step === "resume") && uploading
           ? "checking"
           : step === "review" ||
               (step === "resume" && resumeReadiness?.ready === true)
             ? "looks-good"
             : "reassuring";
   const guideContent: Record<Step, { title: string; message: string }> = {
+    identity: {
+      title: "Let’s start with your email.",
+      message:
+        "If you have used this form before, you can request a one-time code to prefill saved details. If no code arrives, continue with a blank form.",
+    },
     eligibility: {
       title: "A few straightforward checks.",
       message:
@@ -353,7 +332,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     },
     complete: {
       title: "Your request is in.",
-      message: "Aashik will review your request and reply within two days.",
+      message: "I’ll review your request and get back to you.",
     },
     stopped: {
       title: "It’s okay to pause here.",
@@ -388,27 +367,23 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       size: file.size,
       type: file.type || "Unknown file type",
     });
-    setResumeId(null);
+    setResumeFile(file);
     setResumeReadiness(null);
     setUploading(true);
     const form = new FormData();
     form.set("file", file);
     form.set("canonicalJobId", canonicalJobId ?? jobId);
     form.set("eligibility", JSON.stringify(answers));
-    void fetch("/api/uploads/resume", { method: "POST", body: form })
+    void fetch("/api/resumes/preview", { method: "POST", body: form })
       .then(async (response) => {
         const value = await response.json();
         if (!response.ok)
-          throw new Error(
-            value.message || "Resume upload could not be completed.",
-          );
-        const resume = value.resume;
-        setResumeId(resume.id);
+          throw new Error(value.message || "The resume could not be checked.");
         setResumeReadiness({
           ready:
-            resume.readiness?.ready === true && resume.parserStatus === "ready",
-          missingFields: resume.readiness?.missingFields ?? [],
-          parserStatus: resume.parserStatus,
+            value.readiness?.ready === true && value.parserStatus === "ready",
+          missingFields: value.readiness?.missingFields ?? [],
+          parserStatus: value.parserStatus,
         });
         setError("");
       })
@@ -416,7 +391,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         setError(
           reason instanceof Error
             ? reason.message
-            : "Resume upload could not be completed.",
+            : "The resume could not be checked.",
         ),
       )
       .finally(() => setUploading(false));
@@ -444,48 +419,8 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         "Supporting files must total 10 MiB or less. Remove a file to continue.",
       );
     else {
-      const startIndex = extraFiles.length;
       setExtraFiles(next);
-      setUploading(true);
-      void Promise.all(
-        chosen.map(async (file, index) => {
-          const form = new FormData();
-          form.set("file", file);
-          form.set("canonicalJobId", canonicalJobId ?? jobId);
-          form.set("eligibility", JSON.stringify(answers));
-          const response = await fetch("/api/uploads/supporting", {
-            method: "POST",
-            body: form,
-          });
-          const value = await response.json();
-          if (
-            !response.ok ||
-            !value.file?.id ||
-            value.file.scanStatus !== "clean"
-          )
-            throw new Error(
-              value.message || "A supporting file is not available for review.",
-            );
-          return { index: startIndex + index, id: value.file.id as string };
-        }),
-      )
-        .then((uploaded) =>
-          setExtraFiles((current) =>
-            current.map((item, index) => {
-              const found = uploaded.find((upload) => upload.index === index);
-              return found ? { ...item, id: found.id } : item;
-            }),
-          ),
-        )
-        .catch((reason: unknown) => {
-          setExtraFiles((current) => current.filter((file) => file.id));
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Supporting file upload failed.",
-          );
-        })
-        .finally(() => setUploading(false));
+      setExtraFileObjects((current) => [...current, ...chosen]);
       setError("");
     }
     event.target.value = "";
@@ -499,12 +434,6 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       setError("Please answer each question to continue.");
       return;
     }
-    void fetch("/api/analytics/intake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ event: "intake_started" }),
-    }).catch(() => undefined);
     if (answers.previouslyReferred) {
       setStopReason("already_referred");
       setStep("stopped");
@@ -533,24 +462,98 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       setStep("stopped");
       return;
     }
-    void fetch("/api/analytics/intake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        event: "quick_checks_passed",
-        eligibility: answers,
-      }),
-    }).catch(() => undefined);
     setError("");
     setStep("details");
+  }
+  function advanceIdentity() {
+    const email = candidate.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Enter a valid email address to continue.");
+      return;
+    }
+    setCandidate((current) => ({ ...current, email }));
+    setError("");
+    setStep("eligibility");
+  }
+  async function requestProfilePrefill() {
+    const email = candidate.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setProfileCodeMessage("Enter a valid email address first.");
+      return;
+    }
+    setUploading(true);
+    setProfileCodeMessage("");
+    try {
+      const response = await fetch("/api/profiles/code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const value = await response.json();
+      if (!response.ok)
+        throw new Error(
+          value.message || "The profile code could not be requested.",
+        );
+      setProfileCodeRequested(true);
+      setProfileCodeMessage(
+        "If a saved profile is available, we sent a code. You can continue without prefill.",
+      );
+    } catch (reason) {
+      setProfileCodeMessage(
+        reason instanceof Error
+          ? reason.message
+          : "The profile code could not be requested.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+  async function verifyProfilePrefill() {
+    const email = candidate.email.trim().toLowerCase();
+    setUploading(true);
+    setProfileCodeMessage("");
+    try {
+      const response = await fetch("/api/profiles/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code: profileCode }),
+      });
+      const value = await response.json();
+      if (!response.ok)
+        throw new Error(value.message || "That code could not be verified.");
+      setCandidate((current) => ({ ...current, ...value.profile }));
+      setProfileVerified(true);
+      setProfileCode("");
+      setProfileCodeMessage(value.message);
+      setError("");
+      setStep("eligibility");
+    } catch (reason) {
+      setProfileCodeMessage(
+        reason instanceof Error
+          ? reason.message
+          : "That code could not be verified.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+  function updateCandidate(next: typeof candidate) {
+    if (
+      next.email.trim().toLowerCase() !== candidate.email.trim().toLowerCase()
+    ) {
+      setProfileVerified(false);
+      setProfileCode("");
+      setProfileCodeRequested(false);
+      setProfileCodeMessage("");
+    }
+    setCandidate(next);
   }
   function advanceResume() {
     if (!localResume) {
       setError("Choose a resume file to continue.");
       return;
     }
-    if (!resumeId || !resumeReadiness?.ready) {
+    if (!resumeFile || !resumeReadiness?.ready) {
       setError(
         resumeReadiness?.missingFields.length
           ? `The resume needs readable ${resumeReadiness.missingFields.join(", ")}.`
@@ -598,11 +601,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (uploading) return;
-    if (
-      !resumeId ||
-      !resumeReadiness?.ready ||
-      extraFiles.some((file) => !file.id)
-    ) {
+    if (!resumeFile || !resumeReadiness?.ready) {
       setError(
         "Wait for all files to finish their server checks before submitting.",
       );
@@ -610,18 +609,16 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     }
     setUploading(true);
     try {
-      const response = await fetch("/api/applications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const form = new FormData();
+      form.set(
+        "application",
+        JSON.stringify({
           canonicalJobId: canonicalJobId ?? jobId,
           candidate: {
             ...candidate,
-            email: session?.user?.email ?? candidate.email,
           },
           eligibility: answers,
           relationship: candidate.relationship,
-          resumeId,
           showcase:
             showcaseChoice === "yes"
               ? {
@@ -630,10 +627,18 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                     .split(/[\n,]/)
                     .map((link) => link.trim())
                     .filter(Boolean),
-                  files: extraFiles.map(({ id }) => ({ id })),
                 }
               : undefined,
         }),
+      );
+      form.set("resume", resumeFile);
+      if (showcaseChoice === "yes")
+        extraFileObjects.forEach((file) =>
+          form.append("supportingFiles", file),
+        );
+      const response = await fetch("/api/applications", {
+        method: "POST",
+        body: form,
       });
       const value = await response.json();
       if (!response.ok)
@@ -688,7 +693,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
           <div className="rounded-2xl border border-[#dce5ef] bg-white px-4 py-4 shadow-[0_12px_35px_-30px_rgba(18,48,84,0.32)] sm:px-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <p className="font-semibold text-[#294c78]">
-                Step {stepIndex + 1} of 5{" "}
+                Step {stepIndex + 1} of 6{" "}
                 <span className="text-[#9db0c5 mx-1">·</span>{" "}
                 {stepNames[stepIndex]}
               </p>
@@ -707,7 +712,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                 style={{ width: `${progress}%` }}
               />
             </div>
-            <ol className="mt-3 grid grid-cols-5 gap-1 sm:gap-2">
+            <ol className="mt-3 grid grid-cols-6 gap-1 sm:gap-2">
               {stepNames.map((name, index) => (
                 <li
                   key={name}
@@ -796,6 +801,22 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                   </h1>
                 </div>
                 <div className="rounded-[1.5rem] border border-[#dce5ef] bg-white p-5 shadow-[0_20px_60px_-48px_rgba(18,48,84,0.3)] sm:p-8">
+                  {step === "identity" && (
+                    <IdentityStep
+                      email={candidate.email}
+                      setEmail={(email) =>
+                        updateCandidate({ ...candidate, email })
+                      }
+                      code={profileCode}
+                      setCode={setProfileCode}
+                      codeRequested={profileCodeRequested}
+                      message={profileCodeMessage}
+                      busy={uploading}
+                      onRequestCode={() => void requestProfilePrefill()}
+                      onVerifyCode={() => void verifyProfilePrefill()}
+                      onContinue={advanceIdentity}
+                    />
+                  )}
                   {step === "eligibility" && (
                     <EligibilityStep
                       answers={answers}
@@ -807,12 +828,9 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                   )}
                   {step === "details" && (
                     <DetailsStep
-                      candidate={{
-                        ...candidate,
-                        email: session?.user?.email ?? "",
-                      }}
-                      setCandidate={setCandidate}
-                      verifiedEmail={session?.user?.email ?? ""}
+                      candidate={candidate}
+                      setCandidate={updateCandidate}
+                      profileVerified={profileVerified}
                       onBack={() => {
                         if (returnToReview) {
                           setReturnToReview(false);
@@ -826,9 +844,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                         if (
                           !candidate.firstName.trim() ||
                           !candidate.lastName.trim() ||
-                          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
-                            session?.user?.email ?? "",
-                          ) ||
+                          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate.email) ||
                           !candidate.phone.trim() ||
                           !candidate.country.trim()
                         ) {
@@ -869,11 +885,14 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                       onChoose={handleExtraFiles}
                       total={totalExtras}
                       uploading={uploading}
-                      onRemove={(index) =>
+                      onRemove={(index) => {
                         setExtraFiles((files) =>
                           files.filter((_, i) => i !== index),
-                        )
-                      }
+                        );
+                        setExtraFileObjects((files) =>
+                          files.filter((_, i) => i !== index),
+                        );
+                      }}
                       onBack={() => {
                         if (returnToReview) {
                           setReturnToReview(false);
@@ -888,10 +907,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                   )}
                   {step === "review" && (
                     <ReviewStep
-                      candidate={{
-                        ...candidate,
-                        email: session?.user?.email ?? "",
-                      }}
+                      candidate={candidate}
                       answers={answers}
                       job={job}
                       resumeFileName={localResume?.name ?? ""}
@@ -975,6 +991,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
 function stepHeading(step: Step) {
   return (
     {
+      identity: "Start with your email.",
       eligibility: "A few quick checks.",
       details: "A little about you.",
       resume: "Add a resume for review.",
@@ -1201,10 +1218,107 @@ function EligibilityStep({
     </div>
   );
 }
+function IdentityStep({
+  email,
+  setEmail,
+  code,
+  setCode,
+  codeRequested,
+  message,
+  busy,
+  onRequestCode,
+  onVerifyCode,
+  onContinue,
+}: {
+  email: string;
+  setEmail: (value: string) => void;
+  code: string;
+  setCode: (value: string) => void;
+  codeRequested: boolean;
+  message: string;
+  busy: boolean;
+  onRequestCode: () => void;
+  onVerifyCode: () => void;
+  onContinue: () => void;
+}) {
+  return (
+    <div>
+      <p className="rounded-xl border border-[#d7e8f8] bg-[#f2f8ff] px-4 py-3 text-sm leading-6 text-[#405a76]">
+        To use saved details, request a one-time code. If a saved profile is
+        available, it will arrive by email. If not, continue with a blank form.
+      </p>
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        <Field label="Email address">
+          <input
+            className={inputClass}
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+          />
+        </Field>
+        {codeRequested && (
+          <Field label="One-time code">
+            <input
+              className={inputClass}
+              value={code}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              onChange={(event) =>
+                setCode(event.target.value.replace(/\D/g, ""))
+              }
+            />
+          </Field>
+        )}
+      </div>
+      {message && (
+        <p
+          className="mt-3 rounded-xl bg-[#f7faff] px-4 py-3 text-sm leading-6 text-[#526174]"
+          role="status"
+        >
+          {message}
+        </p>
+      )}
+      <div className="mt-6 flex flex-col-reverse gap-3 border-t border-[#edf2f7] pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <button
+          type="button"
+          onClick={onContinue}
+          className="min-h-11 rounded-full px-5 text-sm font-semibold text-[#526174] hover:bg-[#f1f6fc]"
+        >
+          Continue without prefill
+        </button>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          {!codeRequested ? (
+            <button
+              type="button"
+              disabled={busy || !email.trim()}
+              onClick={onRequestCode}
+              className="min-h-11 rounded-full border border-[#bfd3e9] px-5 text-sm font-semibold text-[#2456c7] disabled:opacity-60"
+            >
+              {busy ? "Please wait…" : "Send a prefill code"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || code.length !== 6}
+              onClick={onVerifyCode}
+              className="min-h-11 rounded-full bg-[#2456c7] px-5 text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {busy ? "Checking…" : "Verify and prefill"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function DetailsStep({
   candidate,
   setCandidate,
-  verifiedEmail,
+  profileVerified,
   onBack,
   backLabel,
   onNext,
@@ -1220,7 +1334,7 @@ function DetailsStep({
     relationship: Relationship;
   };
   setCandidate: (next: typeof candidate) => void;
-  verifiedEmail: string;
+  profileVerified: boolean;
   onBack: () => void;
   backLabel: string;
   onNext: () => void;
@@ -1261,12 +1375,20 @@ function DetailsStep({
           <input
             className={inputClass}
             type="email"
-            value={verifiedEmail}
-            readOnly
+            value={candidate.email}
             onChange={(event) => field("email", event.target.value)}
             autoComplete="email"
           />
         </Field>
+        {profileVerified && (
+          <p
+            className="rounded-xl border border-[#dce5ef] bg-[#f7faff] p-4 text-sm leading-6 text-[#315274] sm:col-span-2"
+            role="status"
+          >
+            We found your saved details. Please check that they are up to date,
+            and edit anything that has changed.
+          </p>
+        )}
         <Field label="Phone number">
           <input
             className={inputClass}
@@ -1379,7 +1501,7 @@ function ResumeStep({
           aria-live="polite"
         >
           {uploading
-            ? "Uploading and checking the resume…"
+            ? "Checking the resume…"
             : readiness?.ready
               ? `${localResume.name} is ready. Required contact fields were found in the document.`
               : readiness
@@ -1738,9 +1860,9 @@ function CompleteStep({ submittedId }: { submittedId: string }) {
         ✓
       </span>
       <p className="mt-5 text-sm leading-6 text-[#526174]">
-        Your request was received for review by the employee who shared the
-        link. This is not an EA job application, and no referral has been
-        submitted.
+        We’ve received your referral request. I’ll review it and get back to
+        you. This is not an EA job application, and no referral has been
+        submitted yet.
       </p>
       <div className="mt-5 rounded-xl bg-[#f1f6fc] p-4 text-sm">
         <span className="text-xs text-[#687d94]">REQUEST RECEIPT</span>
