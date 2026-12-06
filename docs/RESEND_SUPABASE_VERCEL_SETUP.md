@@ -103,16 +103,12 @@ For local development, copy `.env.example` to `.env.local`. Add the same variabl
 2. Sign in at [EA Referral Admin Sign-in](https://ea-referral.vercel.app/sign-in?next=%2Fadmin) and confirm the admin workspace opens.
 3. Redeploy after changing Vercel environment variables.
 4. Use the public job lookup to verify a currently open role. The live listing can close, so use the current exact job ID.
-5. A full candidate submission writes a persistent candidate, application, and resume record. Submit only a request that should remain in the production workspace.
+5. Do not perform a candidate submission against Production as a setup check. Use an isolated Supabase project, storage bucket, and mail sink for end-to-end write-path verification.
 
 ## When real candidates will receive email
 
 The Resend test sender cannot send to arbitrary candidate addresses. For that, add a domain you control in [Resend Domains](https://resend.com/domains), publish the DNS records Resend supplies, and wait for **Verified**. Then set `RESEND_FROM_EMAIL` and the Supabase SMTP sender email to an address on that domain, such as `referrals@mail.yourdomain.com`. Reuse the same sending key. No separate mailbox purchase is required, but you do need to control the domain's DNS. [Resend domain verification](https://resend.com/changelog/new-domains-workflow)
 
-## Rollout order for account-free candidate intake
+## Verify the live configuration
 
-The current deployed release still requires candidate Supabase sign-in. Deploy the account-free candidate flow before disabling new Supabase signups. After that flow is live and verified, disable new signups under Supabase Authentication settings. Existing owner accounts can continue to sign in. The new app code requests owner OTP with account creation disabled, so only the pre-provisioned owner account should receive an owner code.
-
-## Current project notes
-
-The production Supabase project is `ea-referral` (`xqotcezfgirjdoowxpkz`) in `ap-south-1`. Its eight database migrations are already applied. Do not reapply them. The current owner email send failed with an SMTP authentication error. Replace the SMTP password with the Resend key from step 1. The Vercel variable names are present, but their secret values are hidden after saving.
+This document describes where to configure providers; credentials, account state, and deployment settings can change. Before relying on email or database behavior, check the current Supabase migration history, Auth SMTP delivery logs, Resend domain/key status, Vercel environment scopes, and deployment logs. Vercel does not reveal saved secret values. Verify changes with a test account and isolated database/mail sink rather than a real candidate or a Production submission. For the complete application behavior and remaining end-to-end gaps, see the [end-to-end user guide](EA_Referral_Assistant_User_Guide.md).

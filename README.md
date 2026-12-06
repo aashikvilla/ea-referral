@@ -2,7 +2,7 @@
 
 A connected single-owner referral workspace for candidate intake, application status, and private owner review. The application uses Supabase for authentication, database records, and private file storage. It does not generate pretend records or submit referrals to EA automatically.
 
-The product requirements are in [`docs/EA_Referral_Assistant_PRD.md`](docs/EA_Referral_Assistant_PRD.md). Current implementation and remaining provider setup are tracked in [`docs/project-progress.md`](docs/project-progress.md). See [`docs/SETUP.md`](docs/SETUP.md) for configuration.
+See the [end-to-end user guide](docs/EA_Referral_Assistant_User_Guide.md) for the candidate and owner workflows, outcomes, known gaps, and regression plan. See [`docs/SETUP.md`](docs/SETUP.md) for provider configuration.
 
 ## Run locally
 

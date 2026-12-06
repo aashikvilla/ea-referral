@@ -16,7 +16,7 @@
 - Local browser verification confirmed an unknown live EA job is closed and job `216652` resolves with HTTP 200. No candidate application was finally submitted.
 - Production remains on the `origin/main` baseline at commit `4e34ce1`: homepage returned HTTP 200 and job `216652` was open. No new deployment was created.
 - No unit tests were run and no final candidate submission or production test row was created.
-- Added [RESEND_SUPABASE_VERCEL_SETUP.md](../RESEND_SUPABASE_VERCEL_SETUP.md) with dashboard links, exact provider settings, environment variable names and sources, and release order. Linked it from `docs/SETUP.md`. Prettier check passed for both setup guides.
+- Added [RESEND_SUPABASE_VERCEL_SETUP.md](../../RESEND_SUPABASE_VERCEL_SETUP.md) with dashboard links, exact provider settings, environment variable names and sources, and release order. Linked it from `docs/SETUP.md`. Prettier check passed for both setup guides.
 
 ## Pending
 

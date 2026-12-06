@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="650" viewBox="0 0 1600 650" role="img" aria-labelledby="title desc">
+  <title id="title">Owner review and referral slot flow</title>
+  <desc id="desc">Owner-only review decisions, shortlist, reservation, manual portal submission, confirmation or release.</desc>
+  <defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#60758b"/></marker></defs>
+  <rect width="1600" height="650" fill="#f7f9fc"/>
+  <text x="42" y="54" font-family="Arial,sans-serif" font-size="28" font-weight="700" fill="#142b4b">Owner review · shortlist is not a completed referral</text>
+  <text x="42" y="82" font-family="Arial,sans-serif" font-size="15" fill="#526174">All workspace and mutation endpoints require the configured owner identity.</text>
+  <g font-family="Arial,sans-serif" text-anchor="middle">
+    <g fill="#e9f1ff" stroke="#b9cdec"><rect x="35" y="145" width="215" height="110" rx="16"/><rect x="305" y="145" width="215" height="110" rx="16"/><rect x="575" y="145" width="215" height="110" rx="16"/></g>
+    <g fill="#edf7f0" stroke="#bbd8c5"><rect x="845" y="145" width="215" height="110" rx="16"/><rect x="1115" y="145" width="215" height="110" rx="16"/><rect x="1380" y="145" width="185" height="110" rx="16"/></g>
+    <g stroke="#60758b" stroke-width="3" marker-end="url(#a)"><path d="M250 200H297"/><path d="M520 200H567"/><path d="M790 200H837"/><path d="M1060 200H1107"/><path d="M1330 200H1372"/></g>
+    <g fill="#1b3b61" font-size="16" font-weight="700"><text x="142" y="181"><tspan x="142">Owner email OTP</tspan><tspan x="142" dy="22">+ owner check</tspan></text><text x="412" y="181"><tspan x="412">Job-grouped</tspan><tspan x="412" dy="22">workspace</tspan></text><text x="682" y="181"><tspan x="682">Profile, resume,</tspan><tspan x="682" dy="22">eligibility, evidence</tspan></text><text x="952" y="181"><tspan x="952">Review decision</tspan><tspan x="952" dy="22">shortlist / clarify /</tspan><tspan x="952" dy="21">correction / reject</tspan></text><text x="1222" y="181"><tspan x="1222">Reserve referral</tspan><tspan x="1222" dy="22">slot (optional)</tspan></text><text x="1472" y="181"><tspan x="1472">Manual EA</tspan><tspan x="1472" dy="22">portal action</tspan></text></g>
+    <g fill="#60758b" font-size="12"><text x="142" y="278">other user → 403</text><text x="682" y="278">AI is optional advisory</text><text x="952" y="278">only if state transition valid</text><text x="1222" y="278">eligible + ready + slot free</text><text x="1472" y="278">app never submits for owner</text></g>
+  </g>
+  <path d="M1472 255V350H1222V390" fill="none" stroke="#60758b" stroke-width="3" marker-end="url(#a)"/>
+  <rect x="1115" y="402" width="215" height="96" rx="16" fill="#edf7f0" stroke="#bbd8c5"/>
+  <text x="1222" y="439" font-family="Arial,sans-serif" text-anchor="middle" font-size="16" font-weight="700" fill="#1b3b61"><tspan x="1222">Portal succeeded?</tspan><tspan x="1222" dy="22">Owner confirms in app</tspan></text>
+  <path d="M1115 450H1012" stroke="#60758b" stroke-width="3" marker-end="url(#a)"/><text x="1062" y="435" font-family="Arial,sans-serif" text-anchor="middle" font-size="12" fill="#60758b">yes</text>
+  <rect x="775" y="402" width="215" height="96" rx="16" fill="#dcefe3" stroke="#9dc7aa"/>
+  <text x="882" y="439" font-family="Arial,sans-serif" text-anchor="middle" font-size="16" font-weight="700" fill="#1b3b61"><tspan x="882">Confirmed referral</tspan><tspan x="882" dy="22">slot closes</tspan></text>
+  <path d="M882 498V545H575V590" fill="none" stroke="#60758b" stroke-width="2.5" marker-end="url(#a)"/>
+  <rect x="468" y="590" width="215" height="45" rx="12" fill="#f2f6fb" stroke="#ced9e5"/><text x="575" y="619" font-family="Arial,sans-serif" text-anchor="middle" font-size="13" fill="#526174">Other active requests → slot_filled_other</text>
+  <path d="M1222 498V545H1472V590" fill="none" stroke="#a45b48" stroke-width="2.5" marker-end="url(#a)"/>
+  <rect x="1365" y="590" width="215" height="45" rx="12" fill="#fff1ed" stroke="#e6bfb5"/><text x="1472" y="619" font-family="Arial,sans-serif" text-anchor="middle" font-size="13" fill="#844936">Portal failed → release reservation</text>
+  <rect x="35" y="398" width="620" height="142" rx="16" fill="#fff4e7" stroke="#efd5ad"/>
+  <text x="62" y="431" font-family="Arial,sans-serif" font-size="16" font-weight="700" fill="#745322">State distinctions</text>
+  <text x="62" y="460" font-family="Arial,sans-serif" font-size="14" fill="#745322"><tspan x="62">Shortlisted = owner wants to consider this candidate.</tspan><tspan x="62" dy="23">Reserved = intake paused while manual referral is prepared.</tspan><tspan x="62" dy="23">Confirmed = owner reports successful EA portal submission.</tspan></text>
+</svg>
+

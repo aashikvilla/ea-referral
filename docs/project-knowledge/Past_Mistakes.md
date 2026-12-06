@@ -43,3 +43,7 @@ Supabase quoted a new project at $0/month, but creation was rejected because the
 ## Global Auth signup restrictions must follow account-free candidate release
 
 The current production candidate submission route calls `requireUser`, so disabling hosted Auth signups before deploying the account-free intake flow blocks new candidates. Keep `enable_signup=false` local during development; apply hosted `disable_signup=true` only after the replacement flow is deployed and verified. A request-level `create_user:false` is narrower and does not disable other signup endpoints.
+
+## Do not infer the visible flow from a similarly named legacy API
+
+The current public status page uses the profile-code endpoints and receives matching statuses during verification. Separate `/api/status*` endpoints still require a signed-in user, and `/api/status/access` returns 503. Likewise, old staged-upload endpoints remain authenticated while the public wizard uses a non-persistent preview and uploads files on final submission. Trace the UI's actual network calls before documenting or testing an API as part of the user flow; record parallel legacy paths as mismatches until retired or aligned.
