@@ -1,6 +1,6 @@
 # Project instructions
 
-This project is a connected single-owner EA referral assistant. The end-to-end workflow reference is [`docs/EA_Referral_Assistant_User_Guide.md`](docs/EA_Referral_Assistant_User_Guide.md). User-facing flows must use the configured providers and fail closed when unavailable; do not add in-memory fake records or simulated submissions.
+This project is a connected single-owner EA referral assistant. Project references are [intent](docs/INTENT.md), [requirements](docs/PRD.md), [user flow](docs/USERFLOW.md), and [technical overview](docs/TECH.md). User-facing flows must use configured providers and fail closed when unavailable. Do not add in-memory fake records or simulated submissions.
 
 ## Product scope and boundaries
 

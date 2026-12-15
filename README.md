@@ -2,7 +2,7 @@
 
 A connected single-owner referral workspace for candidate intake, application status, and private owner review. The application uses Supabase for authentication, database records, and private file storage. It does not generate pretend records or submit referrals to EA automatically.
 
-See the [end-to-end user guide](docs/EA_Referral_Assistant_User_Guide.md) for the candidate and owner workflows, outcomes, known gaps, and regression plan. See [`docs/SETUP.md`](docs/SETUP.md) for provider configuration.
+Project documentation is consolidated into four files: [Intent](docs/INTENT.md), [Product requirements](docs/PRD.md), [User flow](docs/USERFLOW.md), and [Technical overview](docs/TECH.md).
 
 ## Run locally
 
@@ -42,9 +42,9 @@ npm run start        # Serve the production build
 
 ## Current deployment state
 
-The Vercel project `ea-referral` is linked to `aashikvilla/ea-referral`, deploys `main` with Node 24, and uses `https://ea-referral.vercel.app`. Its environment is connected-only. The Supabase project is active; all nine repository migrations, including verified multi-role candidate submission, are applied. Ten referral tables have RLS and FORCE RLS enabled, client roles have no table access, the service role has the required access, and the resume bucket is private. Database advisor findings are documented in [SETUP.md](docs/SETUP.md).
+The repository contains deployment configuration and database migrations. Provider configuration and live deployment state can change, so check the provider dashboards before relying on them. The [technical overview](docs/TECH.md) records known architecture and verification limits.
 
-The owner account exists and its UUID is set as `ADMIN_USER_ID` in Vercel Production. Configure and verify Supabase email OTP delivery before using connected sign-in and intake. See the setup guide for the complete checklist and limits.
+Configure and verify Supabase email OTP delivery before using connected sign-in and intake.
 
 ## Boundaries
 
