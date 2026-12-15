@@ -21,6 +21,7 @@ import type {
   NewNotificationOutboxEntry,
   NotificationOutboxEntry,
   AssessmentAuditInput,
+  PublicStatusSummary,
   ReferralRepository,
   ResumeRecord,
   ResumeRecordInput,
@@ -43,6 +44,7 @@ const STATUS: readonly ApplicationStatus[] = [
   "referral_confirmed",
   "not_selected",
   "slot_filled_other",
+  "withdrawn",
 ];
 const RELATIONSHIPS = [
   "current_ea_employee",
@@ -180,6 +182,14 @@ function toApplication(row: Row): Application {
       (v): v is string => typeof v === "string",
     ),
     adminNote: typeof row.admin_note === "string" ? row.admin_note : undefined,
+    candidateMessage:
+      typeof row.candidate_message === "string"
+        ? row.candidate_message
+        : undefined,
+    candidateResponse:
+      typeof row.candidate_response === "string"
+        ? row.candidate_response
+        : undefined,
   };
 }
 
@@ -571,6 +581,47 @@ export class SupabaseReferralRepository implements ReferralRepository {
     return rows[0] ? toJob(rows[0]) : null;
   }
 
+  async upsertVerifiedOpenJob(
+    listing: VerifiedApplicationInput["listing"],
+  ): Promise<{ job: Job; slotStatus: "available" | "reserved" | "confirmed" }> {
+    const value = obj(
+      await this.rpc("ea_referral_upsert_verified_open_job", {
+        p_listing: listing,
+      }),
+    );
+    const rawJob = obj(value.job);
+    if (!rawJob.id)
+      throw new ApiError(
+        503,
+        "unavailable",
+        "Verified role details could not be saved.",
+      );
+    const slotStatus = text(value.slotStatus, "available");
+    return {
+      job: toJob(rawJob),
+      slotStatus:
+        slotStatus === "confirmed"
+          ? "confirmed"
+          : slotStatus === "reserved"
+            ? "reserved"
+            : "available",
+    };
+  }
+
+  async recordOutsideReferral(
+    canonicalJobId: string,
+    note: string | null,
+    actorId: string,
+  ): Promise<ReferralSlot> {
+    return this.toSlot(
+      await this.rpc("ea_referral_record_outside_referral", {
+        p_actor_id: actorId,
+        p_canonical_job_id: canonicalJobId,
+        p_note: note,
+      }),
+    );
+  }
+
   async createJob(input: CreateJobInput, actorId: string): Promise<Job> {
     const value = await this.rpc("ea_referral_create_job", {
       p_actor_id: actorId,
@@ -610,7 +661,7 @@ export class SupabaseReferralRepository implements ReferralRepository {
       this.rows("ea_referral_events?select=*&order=created_at.desc&limit=500"),
       this.rows("ea_referral_slots?select=*&order=updated_at.desc"),
       this.rows(
-        `ea_referral_events?select=kind,session_key,application_id,created_at&created_at=gte.${queryValue(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())}&kind=in.(candidate_role_view,intake_started,quick_checks_passed,application_submitted,referral_confirmed)&limit=10000`,
+        `ea_referral_events?select=id,kind,session_key,application_id,job_id,created_at&created_at=gte.${queryValue(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())}&kind=in.(candidate_role_view,intake_started,quick_checks_passed,portal_visit,referral_journey_started,job_lookup,role_verified_open,role_closed,role_availability_unknown,invalid_job,referral_slot_reserved,referral_slot_filled,personally_known_bypass,prior_application_exit,prior_referral_exit,location_outcome,eligibility_completed,resume_uploaded,resume_validation_failed,resume_reuploaded,resume_ready,showcase_expanded,request_submitted,application_submitted,candidate_reviewed,candidate_selected,referral_confirmed,notification_result)&limit=10000`,
       ),
     ]);
     const uniqueSessions = (kind: string) =>
@@ -621,21 +672,58 @@ export class SupabaseReferralRepository implements ReferralRepository {
           )
           .map((row) => text(row.session_key)),
       ).size;
-    const uniqueApplications = (kind: string) =>
-      new Set(
-        funnelRows
-          .filter(
-            (row) =>
-              row.kind === kind && typeof row.application_id === "string",
-          )
-          .map((row) => text(row.application_id)),
-      ).size;
+    const funnelByJob: WorkspaceSnapshot["funnelByJob"] = {};
+    const eventsByJob = new Map<string, Map<string, Set<string>>>();
+    for (const row of funnelRows) {
+      const jobId = text(row.job_id);
+      const kind = text(row.kind);
+      if (!jobId || !kind) continue;
+      const eventIdentity =
+        typeof row.session_key === "string"
+          ? text(row.session_key)
+          : typeof row.application_id === "string"
+            ? text(row.application_id)
+            : text(row.id);
+      if (!eventIdentity) continue;
+      const byKind = eventsByJob.get(jobId) ?? new Map<string, Set<string>>();
+      const identities = byKind.get(kind) ?? new Set<string>();
+      identities.add(eventIdentity);
+      byKind.set(kind, identities);
+      eventsByJob.set(jobId, byKind);
+    }
+    for (const [jobId, byKind] of eventsByJob) {
+      funnelByJob[jobId] = Object.fromEntries(
+        [...byKind].map(([kind, identities]) => [kind, identities.size]),
+      ) as Partial<Record<FunnelEvent, number>>;
+    }
     const funnelMetrics: FunnelMetrics = {
       verifiedRoleVisits: uniqueSessions("candidate_role_view"),
       intakeStarts: uniqueSessions("intake_started"),
       quickChecksPassed: uniqueSessions("quick_checks_passed"),
-      requestsSubmitted: uniqueApplications("application_submitted"),
-      referralsConfirmed: uniqueApplications("referral_confirmed"),
+      requestsSubmitted: new Set(
+        funnelRows
+          .filter(
+            (row) =>
+              ["application_submitted", "request_submitted"].includes(
+                text(row.kind),
+              ) && typeof row.application_id === "string",
+          )
+          .map((row) => text(row.application_id)),
+      ).size,
+      referralsConfirmed: new Set(
+        funnelRows
+          .filter((row) =>
+            ["referral_confirmed", "referral_slot_filled"].includes(
+              text(row.kind),
+            ),
+          )
+          .map((row) =>
+            typeof row.job_id === "string"
+              ? `job:${text(row.job_id)}`
+              : `application:${text(row.application_id)}`,
+          )
+          .filter((key) => key !== "application:"),
+      ).size,
     };
     return {
       jobs: jobRows.map(toJob),
@@ -672,6 +760,7 @@ export class SupabaseReferralRepository implements ReferralRepository {
         updatedAt: text(row.updated_at),
       })),
       funnelMetrics,
+      funnelByJob,
     };
   }
 
@@ -694,6 +783,29 @@ export class SupabaseReferralRepository implements ReferralRepository {
       candidate_role_view: "Verified candidate viewed a referral role",
       intake_started: "Verified candidate started intake",
       quick_checks_passed: "Candidate passed quick checks",
+      portal_visit: "Candidate visited the referral website",
+      referral_journey_started: "Candidate started a referral request",
+      job_lookup: "Candidate checked an EA role",
+      role_verified_open: "EA role verified open",
+      role_closed: "EA role verified closed",
+      role_availability_unknown: "EA role availability could not be verified",
+      invalid_job: "Candidate entered an invalid EA role",
+      referral_slot_reserved: "Referral slot reserved",
+      referral_slot_filled: "Referral slot filled",
+      personally_known_bypass: "Owner recorded a personally known referral",
+      prior_application_exit: "Candidate stopped due to a prior application",
+      prior_referral_exit: "Candidate stopped due to a prior referral",
+      location_outcome: "Candidate shared a role-location answer",
+      eligibility_completed: "Candidate completed eligibility checks",
+      resume_uploaded: "Candidate uploaded a resume",
+      resume_validation_failed: "Resume needs corrections",
+      resume_reuploaded: "Candidate uploaded an updated resume",
+      resume_ready: "Resume passed required contact checks",
+      showcase_expanded: "Candidate opened optional showcase details",
+      request_submitted: "Candidate submitted a referral request",
+      candidate_reviewed: "Owner reviewed a candidate",
+      candidate_selected: "Owner selected a candidate for referral",
+      notification_result: "Candidate notification result recorded",
     };
     await this.request("ea_referral_events", {
       method: "POST",
@@ -707,6 +819,87 @@ export class SupabaseReferralRepository implements ReferralRepository {
         session_key: eventKey,
       }),
     });
+  }
+
+  async recordAnonymousFunnelEvent(
+    event: FunnelEvent,
+    jobId: string | null,
+    sessionKey: string,
+  ): Promise<void> {
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(sessionKey))
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Analytics session is invalid.",
+      );
+    const eventKey = createHmac("sha256", this.config.secretKey)
+      .update(`anonymous-funnel:${sessionKey}:${jobId ?? "global"}`)
+      .digest("hex");
+    const cutoff = new Date(
+      Date.now() - 30 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    const existing = await this.rows(
+      `ea_referral_events?select=id&kind=eq.${queryValue(event)}&session_key=eq.${queryValue(eventKey)}&created_at=gte.${queryValue(cutoff)}&limit=1`,
+    );
+    if (existing.length) return;
+    const labels: Record<FunnelEvent, string> = {
+      candidate_role_view: "Verified candidate viewed a referral role",
+      intake_started: "Verified candidate started intake",
+      quick_checks_passed: "Candidate passed quick checks",
+      portal_visit: "Candidate visited the referral website",
+      referral_journey_started: "Candidate started a referral request",
+      job_lookup: "Candidate checked an EA role",
+      role_verified_open: "EA role verified open",
+      role_closed: "EA role verified closed",
+      role_availability_unknown: "EA role availability could not be verified",
+      invalid_job: "Candidate entered an invalid EA role",
+      referral_slot_reserved: "Referral slot reserved",
+      referral_slot_filled: "Referral slot filled",
+      personally_known_bypass: "Owner recorded a personally known referral",
+      prior_application_exit: "Candidate stopped due to a prior application",
+      prior_referral_exit: "Candidate stopped due to a prior referral",
+      location_outcome: "Candidate shared a role-location answer",
+      eligibility_completed: "Candidate completed eligibility checks",
+      resume_uploaded: "Candidate uploaded a resume",
+      resume_validation_failed: "Resume needs corrections",
+      resume_reuploaded: "Candidate uploaded an updated resume",
+      resume_ready: "Resume passed required contact checks",
+      showcase_expanded: "Candidate opened optional showcase details",
+      request_submitted: "Candidate submitted a referral request",
+      candidate_reviewed: "Owner reviewed a candidate",
+      candidate_selected: "Owner selected a candidate for referral",
+      notification_result: "Candidate notification result recorded",
+    };
+    await this.request("ea_referral_events", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({
+        kind: event,
+        label: labels[event],
+        detail: "",
+        tone: "neutral",
+        job_id: jobId,
+        session_key: eventKey,
+      }),
+    });
+  }
+
+  async claimAnalyticsAttempt(rateLimitKey: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(rateLimitKey))
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Analytics rate key is invalid.",
+      );
+    const value = await this.rpc("ea_referral_claim_analytics_attempt", {
+      p_rate_limit_key: rateLimitKey,
+    });
+    if (value === false || obj(value).allowed === false)
+      throw new ApiError(
+        429,
+        "conflict",
+        "Too many analytics events. Please wait a few minutes.",
+      );
   }
 
   async getApplicationsForJob(jobId: string): Promise<Application[]> {
@@ -851,6 +1044,32 @@ export class SupabaseReferralRepository implements ReferralRepository {
     );
   }
 
+  async bulkDeclineApplications(input: {
+    ids: string[];
+    reason: string;
+    customMessage?: string;
+    actorId: string;
+  }): Promise<{ updatedCount: number; candidateMessage: string }> {
+    const result = obj(
+      await this.rpc("ea_referral_bulk_decide_applications", {
+        p_actor_id: input.actorId,
+        p_application_ids: input.ids,
+        p_reason: input.reason,
+        p_custom_message: input.customMessage ?? null,
+      }),
+    );
+    return {
+      updatedCount:
+        typeof result.updated_count === "number"
+          ? result.updated_count
+          : input.ids.length,
+      candidateMessage:
+        typeof result.candidate_message === "string"
+          ? result.candidate_message
+          : "Decision recorded.",
+    };
+  }
+
   async reserveReferral(
     jobId: string,
     applicationId: string,
@@ -951,7 +1170,7 @@ export class SupabaseReferralRepository implements ReferralRepository {
     const candidate = await this.getCandidateProfileByEmail(email);
     if (!candidate) return [];
     const apps = await this.rows(
-      `ea_referral_applications?select=id,job_id,status,submitted_at,eligibility&candidate_id=eq.${queryValue(candidate.id)}&order=submitted_at.desc`,
+      `ea_referral_applications?select=id,job_id,status,submitted_at,eligibility,candidate_message&candidate_id=eq.${queryValue(candidate.id)}&order=submitted_at.desc`,
     );
     if (!apps.length) return [];
     const ids = [
@@ -970,6 +1189,14 @@ export class SupabaseReferralRepository implements ReferralRepository {
         status,
         submittedAt: text(row.submitted_at),
         jobTitle: titles.get(text(row.job_id)) ?? "EA role",
+        ...(status === "needs_clarification"
+          ? { actionRequired: "clarification" as const }
+          : status === "correction_required"
+            ? { actionRequired: "resume_correction" as const }
+            : {}),
+        ...(typeof row.candidate_message === "string" && row.candidate_message
+          ? { message: row.candidate_message }
+          : {}),
         ...(status === "correction_required" || status === "needs_clarification"
           ? {
               eligibility: {
@@ -986,6 +1213,60 @@ export class SupabaseReferralRepository implements ReferralRepository {
     });
   }
 
+  async respondToCandidateStatus(
+    email: string,
+    applicationId: string,
+    action: "clarification_response" | "withdraw",
+    message?: string,
+  ): Promise<PublicStatusSummary> {
+    const value = obj(
+      await this.rpc("ea_referral_candidate_status_action", {
+        p_email: email,
+        p_application_id: applicationId,
+        p_action: action,
+        p_message: message ?? null,
+      }),
+    );
+    return {
+      id: text(value.id),
+      status: text(value.status, "submitted") as ApplicationStatus,
+      submittedAt: text(value.submittedAt),
+      jobTitle: text(value.jobTitle, "EA role"),
+    };
+  }
+
+  async replaceCandidateResume(
+    email: string,
+    applicationId: string,
+    input: {
+      storagePath: string;
+      fileName: string;
+      fileSize: number;
+      fileType: string;
+      parserStatus: "ready" | "correction_required";
+      parsedFields: Record<string, boolean>;
+    },
+  ): Promise<PublicStatusSummary> {
+    const value = obj(
+      await this.rpc("ea_referral_replace_candidate_resume", {
+        p_email: email,
+        p_application_id: applicationId,
+        p_resume: input,
+      }),
+    );
+    return {
+      id: text(value.id),
+      status: text(value.status, "correction_required") as ApplicationStatus,
+      submittedAt: text(value.submittedAt),
+      jobTitle: text(value.jobTitle, "EA role"),
+      actionRequired:
+        text(value.status) === "correction_required"
+          ? "resume_correction"
+          : undefined,
+      readiness: obj(value.readiness) as PublicStatusSummary["readiness"],
+    };
+  }
+
   async listNotificationOutbox(
     idempotencyKeys: string[],
   ): Promise<NotificationOutboxEntry[]> {
@@ -998,7 +1279,16 @@ export class SupabaseReferralRepository implements ReferralRepository {
       if (
         typeof row.id !== "string" ||
         typeof row.idempotency_key !== "string" ||
-        !["pending", "sending", "sent", "failed", "cancelled"].includes(status)
+        ![
+          "pending",
+          "sending",
+          "sent",
+          "provider_accepted",
+          "delivered",
+          "bounced",
+          "failed",
+          "cancelled",
+        ].includes(status)
       )
         return [];
       return [
@@ -1066,16 +1356,66 @@ export class SupabaseReferralRepository implements ReferralRepository {
 
   async updateNotificationStatus(
     id: string,
-    status: "sent" | "failed",
+    status: "provider_accepted" | "delivered" | "bounced" | "failed",
+    providerMessageId?: string,
   ): Promise<void> {
-    await this.request(`ea_referral_outbox?id=eq.${queryValue(id)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({
-        status,
-        ...(status === "sent" ? { sent_at: new Date().toISOString() } : {}),
-      }),
-    });
+    const allowedCurrent =
+      status === "provider_accepted"
+        ? "sending"
+        : status === "failed"
+          ? "sending"
+          : "in.(sending,provider_accepted)";
+    await this.request(
+      `ea_referral_outbox?id=eq.${queryValue(id)}&status=${allowedCurrent}`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          status,
+          ...(status === "provider_accepted"
+            ? { sent_at: new Date().toISOString() }
+            : {}),
+          ...(providerMessageId
+            ? { provider_message_id: providerMessageId }
+            : {}),
+        }),
+      },
+    );
+  }
+
+  async getNotificationByProviderId(
+    providerMessageId: string,
+  ): Promise<NotificationOutboxEntry | null> {
+    const rows = await this.rows(
+      `ea_referral_outbox?select=id,idempotency_key,status,payload&provider_message_id=eq.${queryValue(providerMessageId)}&limit=1`,
+    );
+    const row = rows[0];
+    if (
+      !row ||
+      typeof row.id !== "string" ||
+      typeof row.idempotency_key !== "string"
+    )
+      return null;
+    const status = text(row.status);
+    if (
+      ![
+        "pending",
+        "sending",
+        "sent",
+        "provider_accepted",
+        "delivered",
+        "bounced",
+        "failed",
+        "cancelled",
+      ].includes(status)
+    )
+      return null;
+    return {
+      id: row.id,
+      idempotencyKey: row.idempotency_key,
+      status: status as NotificationOutboxEntry["status"],
+      payload: obj(row.payload),
+    };
   }
 
   private toSlot(value: unknown): ReferralSlot {

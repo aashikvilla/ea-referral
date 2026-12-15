@@ -36,7 +36,14 @@ export type NotificationPreview = {
     subject: string;
     body: string;
     status: string;
-    deliveryStatus: "ready" | "already_sent" | "in_progress" | "cancelled";
+    deliveryStatus:
+      | "ready"
+      | "provider_accepted"
+      | "delivered"
+      | "bounced"
+      | "already_sent"
+      | "in_progress"
+      | "cancelled";
   }>;
 };
 
@@ -189,8 +196,10 @@ export async function previewNotifications(
     recipients.map((recipient) => recipient.idempotencyKey),
   );
   const byKey = new Map(existing.map((entry) => [entry.idempotencyKey, entry]));
-  const alreadySentCount = recipients.filter(
-    (recipient) => byKey.get(recipient.idempotencyKey)?.status === "sent",
+  const alreadySentCount = recipients.filter((recipient) =>
+    ["sent", "provider_accepted", "delivered", "bounced"].includes(
+      byKey.get(recipient.idempotencyKey)?.status ?? "",
+    ),
   ).length;
   const inProgressCount = recipients.filter(
     (recipient) => byKey.get(recipient.idempotencyKey)?.status === "sending",
@@ -218,7 +227,10 @@ export async function previewNotifications(
       status: recipient.application.status,
       deliveryStatus: (() => {
         const status = byKey.get(recipient.idempotencyKey)?.status;
-        if (status === "sent") return "already_sent" as const;
+        if (status === "delivered") return "delivered" as const;
+        if (status === "bounced") return "bounced" as const;
+        if (["sent", "provider_accepted"].includes(status ?? ""))
+          return "provider_accepted" as const;
         if (status === "sending") return "in_progress" as const;
         if (status === "cancelled") return "cancelled" as const;
         return "ready" as const;
@@ -285,7 +297,16 @@ export async function sendApprovedNotifications(
   let skipped = 0;
   for (const recipient of recipients) {
     const entry = byKey.get(recipient.idempotencyKey);
-    if (!entry || entry.status === "sent" || entry.status === "cancelled") {
+    if (
+      !entry ||
+      [
+        "sent",
+        "provider_accepted",
+        "delivered",
+        "bounced",
+        "cancelled",
+      ].includes(entry.status)
+    ) {
       skipped++;
       continue;
     }
@@ -312,7 +333,14 @@ export async function sendApprovedNotifications(
         signal: AbortSignal.timeout(8_000),
       });
       if (!response.ok) throw new Error("Email provider rejected the message.");
-      await repository.updateNotificationStatus(entry.id, "sent");
+      const providerResult = (await response.json()) as { id?: unknown };
+      const providerMessageId =
+        typeof providerResult.id === "string" ? providerResult.id : undefined;
+      await repository.updateNotificationStatus(
+        entry.id,
+        "provider_accepted",
+        providerMessageId,
+      );
       sent++;
     } catch {
       try {

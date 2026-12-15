@@ -398,14 +398,10 @@ export async function POST(request: Request) {
       await Promise.all(storedPaths.map((path) => removePrivateObject(path)));
       storedPaths.length = 0;
     }
-    return json(
-      {
-        ok: true,
-        applicationId: created.id,
-        existing: created.existing === true,
-      },
-      created.existing ? 200 : 201,
-    );
+    // This endpoint accepts submissions without requiring verified email.
+    // Keep success uniform for new and same-role idempotent retries so an
+    // unverified address cannot be used to discover an existing request.
+    return json({ ok: true }, 202);
   } catch (error) {
     await Promise.all(storedPaths.map((path) => removePrivateObject(path)));
     return fail(error);

@@ -249,7 +249,7 @@ test("failed delivery remains retryable through its idempotent outbox row", asyn
     preview.approvalToken,
   );
   assert.deepEqual(retried, { sent: 1, failed: 0, skipped: 0 });
-  assert.equal([...repository.queue.values()][0].status, "sent");
+  assert.equal([...repository.queue.values()][0].status, "provider_accepted");
   assert.equal(calls[0].url, "https://api.resend.com/emails");
   assert.equal(
     calls[0].init.headers["Idempotency-Key"],

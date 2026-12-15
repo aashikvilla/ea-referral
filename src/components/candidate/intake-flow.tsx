@@ -11,11 +11,13 @@ import {
 import Link from "next/link";
 import type { EligibilityAnswers, Job, Relationship } from "@/lib/domain/types";
 import { normalizeCanonicalJobId } from "@/lib/domain/validation";
+import { checkEligibility } from "@/lib/domain/eligibility";
 import {
   CandidateGuide,
   type GuideMood,
 } from "@/components/candidate/candidate-guide";
 import { CandidateShell, Eyebrow } from "./candidate-shell";
+import { trackCandidateEvent } from "./candidate-analytics";
 
 type Step =
   | "identity"
@@ -62,9 +64,8 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     status: "open" | "closed" | "unknown";
     referralState: "available" | "reserved" | "confirmed";
   } | null>(null);
-  const [step, setStep] = useState<Step>("identity");
+  const [step, setStep] = useState<Step>("eligibility");
   const [error, setError] = useState("");
-  const [submittedId, setSubmittedId] = useState("");
   const [stopReason, setStopReason] = useState<StopReason>("already_applied");
   const [localResume, setLocalResume] = useState<LocalFile | null>(null);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
@@ -269,28 +270,21 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
   const unknown = false;
   const stopAtStart =
     (step === "identity" || step === "eligibility") && slotClosed;
-  const stepIndex = [
-    "identity",
-    "eligibility",
-    "details",
-    "resume",
-    "showcase",
-    "review",
-  ].indexOf(step);
+  const stepIndex =
+    step === "identity" || step === "eligibility"
+      ? 0
+      : step === "details" || step === "resume" || step === "showcase"
+        ? 1
+        : step === "review"
+          ? 2
+          : -1;
+  const stageNames = ["A few quick checks", "Your resume", "Review and send"];
   const progress =
     step === "complete"
       ? 100
       : step === "stopped"
         ? 0
-        : Math.max(10, Math.round(((stepIndex + 1) / 6) * 100));
-  const stepNames = [
-    "Email",
-    "Quick checks",
-    "Your details",
-    "Resume",
-    "Optional extras",
-    "Review",
-  ];
+        : Math.max(10, Math.round(((stepIndex + 1) / 3) * 100));
   const guideMood: GuideMood =
     step === "complete"
       ? "submitted"
@@ -367,14 +361,44 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       const value = await response.json();
       if (!response.ok)
         throw new Error(value.message || "The resume could not be checked.");
+      trackCandidateEvent(
+        value.readiness?.ready ? "resume_ready" : "resume_validation_failed",
+        canonicalJobId ?? undefined,
+      );
       setResumeReadiness({
         ready:
           value.readiness?.ready === true && value.parserStatus === "ready",
         missingFields: value.readiness?.missingFields ?? [],
         parserStatus: value.parserStatus,
       });
+      if (value.extracted && typeof value.extracted === "object") {
+        const extracted = value.extracted as Record<string, unknown>;
+        setCandidate((current) => ({
+          ...current,
+          firstName:
+            typeof extracted.firstName === "string" && extracted.firstName
+              ? extracted.firstName
+              : current.firstName,
+          lastName:
+            typeof extracted.lastName === "string" && extracted.lastName
+              ? extracted.lastName
+              : current.lastName,
+          email:
+            typeof extracted.email === "string" && extracted.email
+              ? extracted.email
+              : current.email,
+          phone:
+            typeof extracted.phone === "string" && extracted.phone
+              ? extracted.phone
+              : current.phone,
+        }));
+      }
       setError("");
     } catch (reason) {
+      trackCandidateEvent(
+        "resume_validation_failed",
+        canonicalJobId ?? undefined,
+      );
       const message =
         reason instanceof TypeError
           ? "We couldn’t reach the resume-check service. Your selected file is still here. Retry the check or choose another file."
@@ -407,6 +431,10 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       type: file.type || "Unknown file type",
     });
     setResumeFile(file);
+    trackCandidateEvent(
+      localResume ? "resume_reuploaded" : "resume_uploaded",
+      canonicalJobId ?? undefined,
+    );
     void previewResume(file);
     setError("");
   }
@@ -443,16 +471,28 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
   }
   function advanceEligibility() {
     if (!job) return;
+    const email = candidate.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Enter a valid email address to continue.");
+      return;
+    }
+    setCandidate((current) => ({ ...current, email }));
     if (!canContinueEligibility()) {
       setError("Please answer each question to continue.");
       return;
     }
+    trackCandidateEvent("eligibility_completed", canonicalJobId ?? undefined);
     if (answers.previouslyReferred) {
+      trackCandidateEvent("prior_referral_exit", canonicalJobId ?? undefined);
       setStopReason("already_referred");
       setStep("stopped");
       return;
     }
     if (answers.previouslyApplied) {
+      trackCandidateEvent(
+        "prior_application_exit",
+        canonicalJobId ?? undefined,
+      );
       setStopReason("already_applied");
       setStep("stopped");
       return;
@@ -466,17 +506,29 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       return;
     }
     if (answers.knowsOwner) {
+      trackCandidateEvent(
+        "personally_known_bypass",
+        canonicalJobId ?? undefined,
+      );
       setStopReason("known_person");
       setStep("stopped");
       return;
     }
     if (answers.inListedLocation === false) {
+      trackCandidateEvent("location_outcome", canonicalJobId ?? undefined);
       setStopReason("location_review");
       setStep("stopped");
       return;
     }
+    if (job && checkEligibility(job, answers) === "eligible") {
+      trackCandidateEvent(
+        "quick_checks_passed",
+        canonicalJobId ?? undefined,
+        answers,
+      );
+    }
     setError("");
-    setStep("details");
+    setStep("resume");
   }
   function advanceIdentity() {
     const email = candidate.email.trim().toLowerCase();
@@ -580,8 +632,20 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       );
       return;
     }
+    if (
+      !candidate.firstName.trim() ||
+      !candidate.lastName.trim() ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate.email) ||
+      !candidate.phone.trim() ||
+      !candidate.country.trim()
+    ) {
+      setError(
+        "Check the name, email, phone number, and country from your resume.",
+      );
+      return;
+    }
     setError("");
-    setStep("showcase");
+    nextFromShowcase();
   }
   function nextFromShowcase() {
     if (showcaseChoice === "yes" && Array.from(note).length > 500) {
@@ -667,12 +731,11 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
           value.message || "Your request could not be submitted.",
         );
       }
-      const applicationId = value.applicationId || value.id;
-      if (typeof applicationId !== "string" || applicationId.length === 0)
+      if (value?.ok !== true)
         throw new Error(
-          "The request was submitted, but no receipt ID returned.",
+          "The request response could not be confirmed. Check your status before trying again.",
         );
-      setSubmittedId(applicationId);
+      trackCandidateEvent("request_submitted", canonicalJobId ?? undefined);
       setStep("complete");
       setError("");
     } catch (reason) {
@@ -747,16 +810,16 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
           <div className="rounded-2xl border border-[#dce5ef] bg-white px-4 py-4 shadow-[0_12px_35px_-30px_rgba(18,48,84,0.32)] sm:px-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <p className="font-semibold text-[#294c78]">
-                Step {stepIndex + 1} of 6{" "}
+                Step {stepIndex + 1} of 3{" "}
                 <span className="mx-1 text-[#526174]">·</span>{" "}
-                {stepNames[stepIndex]}
+                {stageNames[stepIndex]}
               </p>
               <p className="text-[#526174]">{progress}% complete</p>
             </div>
             <div
               className="h-1.5 overflow-hidden rounded-full bg-[#e5edf6]"
               role="progressbar"
-              aria-label={`${stepNames[stepIndex]} progress`}
+              aria-label={`${stageNames[stepIndex]} progress`}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={progress}
@@ -766,12 +829,12 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                 style={{ width: `${progress}%` }}
               />
             </div>
-            <ol className="mt-3 grid grid-cols-6 gap-1 sm:gap-2">
-              {stepNames.map((name, index) => (
+            <ol className="mt-3 grid grid-cols-3 gap-2 sm:gap-4">
+              {stageNames.map((name, index) => (
                 <li
                   key={name}
                   aria-current={index === stepIndex ? "step" : undefined}
-                  className={`min-w-0 text-[9px] leading-4 sm:text-[11px] ${index === stepIndex ? "font-bold text-[#2456c7]" : index < stepIndex ? "font-medium text-[#4f6d8d]" : "text-[#526174]"}`}
+                  className={`min-w-0 text-[10px] leading-4 sm:text-xs ${index === stepIndex ? "font-bold text-[#2456c7]" : index < stepIndex ? "font-medium text-[#4f6d8d]" : "text-[#526174]"}`}
                 >
                   <span className="flex items-center gap-1.5 sm:gap-2">
                     <span
@@ -877,91 +940,86 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                       answered={eligibilityAnswered}
                       updateAnswer={updateAnswer}
                       job={job}
+                      email={candidate.email}
+                      setEmail={(email) =>
+                        updateCandidate({ ...candidate, email })
+                      }
+                      relationship={candidate.relationship}
+                      setRelationship={(relationship) =>
+                        updateCandidate({ ...candidate, relationship })
+                      }
+                      relationshipOptions={relationshipOptions}
                       onNext={advanceEligibility}
                     />
                   )}
-                  {step === "details" && (
-                    <DetailsStep
-                      candidate={candidate}
-                      setCandidate={updateCandidate}
-                      profileVerified={profileVerified}
-                      onBack={() => {
-                        if (returnToReview) {
-                          setReturnToReview(false);
-                          setStep("review");
-                        } else {
-                          setStep("eligibility");
-                        }
-                      }}
-                      backLabel={returnToReview ? "Back to review" : "Back"}
-                      onNext={() => {
-                        if (
-                          !candidate.firstName.trim() ||
-                          !candidate.lastName.trim() ||
-                          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate.email) ||
-                          !candidate.phone.trim() ||
-                          !candidate.country.trim()
-                        ) {
-                          setError(
-                            "Add your first and last name, a valid email, phone number, and country to continue.",
-                          );
-                          return;
-                        }
-                        setError("");
-                        if (returnToReview) {
-                          setReturnToReview(false);
-                          setStep("review");
-                        } else {
-                          setStep("resume");
-                        }
-                      }}
-                    />
-                  )}
                   {step === "resume" && (
-                    <ResumeStep
-                      localResume={localResume}
-                      onChoose={handleResume}
-                      onRetry={() => {
-                        if (resumeFile) void previewResume(resumeFile);
-                      }}
-                      previewError={resumePreviewError}
-                      onBack={() => setStep("details")}
-                      onNext={advanceResume}
-                      readiness={resumeReadiness}
-                      uploading={uploading}
-                    />
-                  )}
-                  {step === "showcase" && (
-                    <ShowcaseStep
-                      choice={showcaseChoice}
-                      setChoice={setShowcaseChoice}
-                      note={note}
-                      setNote={setNote}
-                      links={linksText}
-                      setLinks={setLinksText}
-                      files={extraFiles}
-                      onChoose={handleExtraFiles}
-                      total={totalExtras}
-                      uploading={uploading}
-                      onRemove={(index) => {
-                        setExtraFiles((files) =>
-                          files.filter((_, i) => i !== index),
-                        );
-                        setExtraFileObjects((files) =>
-                          files.filter((_, i) => i !== index),
-                        );
-                      }}
-                      onBack={() => {
-                        if (returnToReview) {
-                          setReturnToReview(false);
-                          setStep("review");
-                        } else {
-                          setStep("resume");
-                        }
-                      }}
-                      backLabel={returnToReview ? "Back to review" : "Back"}
-                      onNext={nextFromShowcase}
-                    />
+                    <div className="space-y-8">
+                      <ResumeStep
+                        localResume={localResume}
+                        onChoose={handleResume}
+                        onRetry={() => {
+                          if (resumeFile) void previewResume(resumeFile);
+                        }}
+                        previewError={resumePreviewError}
+                        onBack={() => setStep("eligibility")}
+                        onNext={advanceResume}
+                        readiness={resumeReadiness}
+                        uploading={uploading}
+                        showActions={false}
+                      />
+                      <div className="border-t border-[#edf2f7] pt-7">
+                        <DetailsStep
+                          candidate={candidate}
+                          setCandidate={updateCandidate}
+                          profileVerified={profileVerified}
+                          startEditing={returnToReview}
+                          onBack={() => setStep("eligibility")}
+                          backLabel="Back to quick checks"
+                          onNext={advanceResume}
+                          showActions={false}
+                        />
+                      </div>
+                      <div className="border-t border-[#edf2f7] pt-7">
+                        <ShowcaseStep
+                          choice={showcaseChoice}
+                          setChoice={(choice) => {
+                            setShowcaseChoice(choice);
+                            if (choice === "yes") {
+                              trackCandidateEvent(
+                                "showcase_expanded",
+                                canonicalJobId ?? undefined,
+                              );
+                            }
+                          }}
+                          note={note}
+                          setNote={setNote}
+                          links={linksText}
+                          setLinks={setLinksText}
+                          files={extraFiles}
+                          onChoose={handleExtraFiles}
+                          total={totalExtras}
+                          uploading={uploading}
+                          onRemove={(index) => {
+                            setExtraFiles((files) =>
+                              files.filter((_, i) => i !== index),
+                            );
+                            setExtraFileObjects((files) =>
+                              files.filter((_, i) => i !== index),
+                            );
+                          }}
+                          onBack={() => setStep("eligibility")}
+                          backLabel="Back to quick checks"
+                          onNext={nextFromShowcase}
+                          showActions={false}
+                        />
+                      </div>
+                      <ActionRow
+                        back={() => setStep("eligibility")}
+                        backLabel="Back to quick checks"
+                        next={advanceResume}
+                        nextLabel="Continue to review"
+                      />
+                    </div>
                   )}
                   {step === "review" && (
                     <ReviewStep
@@ -978,19 +1036,17 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                       onEditDetails={() => {
                         setError("");
                         setReturnToReview(true);
-                        setStep("details");
+                        setStep("resume");
                       }}
                       onEditShowcase={() => {
                         setError("");
                         setReturnToReview(true);
-                        setStep("showcase");
+                        setStep("resume");
                       }}
                       onSubmit={submit}
                     />
                   )}
-                  {step === "complete" && (
-                    <CompleteStep submittedId={submittedId} />
-                  )}
+                  {step === "complete" && <CompleteStep />}
                   {step === "stopped" && <StoppedStep reason={stopReason} />}
                   {error && (
                     <p
@@ -1112,9 +1168,9 @@ function stepHeading(step: Step) {
       identity: "Start with your email.",
       eligibility: "A few quick checks.",
       details: "A little about you.",
-      resume: "Add a resume for review.",
+      resume: "Mind sharing your resume?",
       showcase: "Anything else you’d like to share?",
-      review: "Take a final look.",
+      review: "Looks good?",
       complete: "Your request is in.",
       stopped: "A quick note before you go.",
     } as Record<Step, string>
@@ -1219,6 +1275,11 @@ function EligibilityStep({
   answered,
   updateAnswer,
   job,
+  email,
+  setEmail,
+  relationship,
+  setRelationship,
+  relationshipOptions,
   onNext,
 }: {
   answers: EligibilityAnswers;
@@ -1233,14 +1294,30 @@ function EligibilityStep({
     value: EligibilityAnswers[K],
   ) => void;
   job: Job;
+  email: string;
+  setEmail: (value: string) => void;
+  relationship: Relationship;
+  setRelationship: (value: Relationship) => void;
+  relationshipOptions: ReadonlyArray<{ value: Relationship; label: string }>;
   onNext: () => void;
 }) {
   return (
     <div className="space-y-6">
+      <label className="block text-sm font-semibold text-[#2c4460]">
+        Email address
+        <input
+          className={`${inputClass} mt-2`}
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          required
+        />
+      </label>
       <p className="rounded-xl border border-[#d7e8f8] bg-[#eef7ff] px-4 py-3 text-sm leading-6 text-[#3e5d7c]">
-        These quick questions come before contact details or a resume. In this
-        flow, some answers need the employee who shared the link to review them.
-        They do not determine EA hiring decisions.
+        These quick questions help me work out whether we should continue. They
+        do not determine EA hiring decisions, and a few answers may need my
+        review.
       </p>
       <fieldset>
         <legend className="mb-3 text-sm font-semibold text-[#2c4460]">
@@ -1332,6 +1409,31 @@ function EligibilityStep({
           />
         </div>
       </fieldset>
+      <label className="block text-sm font-semibold text-[#2c4460]">
+        How are we related?
+        <span className="mt-1 block text-xs leading-5 font-normal text-[#526174]">
+          Choose the option that best describes your connection to the employee
+          who shared this link.
+        </span>
+        <select
+          className={`${inputClass} mt-2`}
+          value={relationship}
+          onChange={(event) =>
+            setRelationship(event.target.value as Relationship)
+          }
+        >
+          {relationshipOptions.map(({ value, label }) => (
+            <option value={value} key={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="rounded-xl border border-[#dce5ef] bg-[#f7faff] px-4 py-3 text-sm leading-6 text-[#526174]">
+        How did you hear about this opportunity? This request starts from
+        Aashik&apos;s personal referral link, so there isn&apos;t another source
+        to select here.
+      </div>
       <ActionRow next={onNext} />
     </div>
   );
@@ -1437,9 +1539,11 @@ function DetailsStep({
   candidate,
   setCandidate,
   profileVerified,
+  startEditing,
   onBack,
   backLabel,
   onNext,
+  showActions = true,
 }: {
   candidate: {
     firstName: string;
@@ -1453,15 +1557,47 @@ function DetailsStep({
   };
   setCandidate: (next: typeof candidate) => void;
   profileVerified: boolean;
+  startEditing: boolean;
   onBack: () => void;
   backLabel: string;
   onNext: () => void;
+  showActions?: boolean;
 }) {
+  const [editing, setEditing] = useState(startEditing);
   function field(key: keyof typeof candidate, value: string) {
     setCandidate({ ...candidate, [key]: value });
   }
   return (
     <div>
+      <p className="mb-4 text-sm leading-6 text-[#526174]">
+        I picked up these details from your resume. Please check they look
+        right. The resume check doesn&apos;t verify their accuracy.
+      </p>
+      {!editing && (
+        <div className="rounded-2xl bg-[#f5f8fc] p-4 sm:p-5">
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            {[
+              ["Name", `${candidate.firstName} ${candidate.lastName}`.trim()],
+              ["Email", candidate.email],
+              ["Phone", candidate.phone],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-xs font-medium text-[#637287]">{label}</dt>
+                <dd className="mt-1 font-semibold break-words text-[#1b3b61]">
+                  {value || "Not found in the resume"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="mt-4 inline-flex min-h-11 items-center text-sm font-semibold text-[#2456c7] underline underline-offset-4"
+          >
+            Edit details
+          </button>
+        </div>
+      )}
       <p className="rounded-xl border border-[#d7e8f8] bg-[#f2f8ff] px-4 py-3 text-sm leading-6 text-[#405a76]">
         If you submit, the employee who shared this link can review these
         details and your resume. This does not apply to EA.{" "}
@@ -1472,102 +1608,123 @@ function DetailsStep({
           Privacy details
         </Link>
       </p>
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <Field label="First name">
-          <input
-            className={inputClass}
-            value={candidate.firstName}
-            onChange={(event) => field("firstName", event.target.value)}
-            autoComplete="given-name"
-          />
-        </Field>
-        <Field label="Last name">
-          <input
-            className={inputClass}
-            value={candidate.lastName}
-            onChange={(event) => field("lastName", event.target.value)}
-            autoComplete="family-name"
-          />
-        </Field>
-        <Field label="Email address">
-          <input
-            className={inputClass}
-            type="email"
-            value={candidate.email}
-            onChange={(event) => field("email", event.target.value)}
-            autoComplete="email"
-          />
-        </Field>
-        {profileVerified && (
-          <p
-            className="rounded-xl border border-[#dce5ef] bg-[#f7faff] p-4 text-sm leading-6 text-[#315274] sm:col-span-2"
-            role="status"
-          >
-            We found your saved details. Please check that they are up to date,
-            and edit anything that has changed.
-          </p>
-        )}
-        <Field label="Phone number">
-          <input
-            className={inputClass}
-            type="tel"
-            value={candidate.phone}
-            onChange={(event) => field("phone", event.target.value)}
-            autoComplete="tel"
-          />
-        </Field>
-        <Field label="Country">
-          <input
-            className={inputClass}
-            value={candidate.country}
-            onChange={(event) => field("country", event.target.value)}
-            autoComplete="country-name"
-          />
-        </Field>
-        <Field
-          label="How are we related?"
-          hint="Choose the option that best describes your connection to the employee who shared this referral link."
-        >
-          <select
-            className={inputClass}
-            value={candidate.relationship}
-            onChange={(event) => field("relationship", event.target.value)}
-          >
-            {relationshipOptions.map(({ value, label }) => (
-              <option value={value} key={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Current employer (optional)">
-          <input
-            className={inputClass}
-            value={candidate.currentCompany}
-            onChange={(event) => field("currentCompany", event.target.value)}
-          />
-        </Field>
-        <Field label="Current title (optional)">
-          <input
-            className={inputClass}
-            value={candidate.currentTitle}
-            onChange={(event) => field("currentTitle", event.target.value)}
-          />
-        </Field>
-        <div className="sm:col-span-2">
-          <Field
-            label="Opportunity source"
-            hint="This flow starts from a personal referral link and does not collect referral source details."
-          >
-            <div
-              className={`${inputClass} flex items-center text-sm text-[#526174]`}
+      {editing && (
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          <Field label="First name">
+            <input
+              className={inputClass}
+              value={candidate.firstName}
+              onChange={(event) => field("firstName", event.target.value)}
+              autoComplete="given-name"
+            />
+          </Field>
+          <Field label="Last name">
+            <input
+              className={inputClass}
+              value={candidate.lastName}
+              onChange={(event) => field("lastName", event.target.value)}
+              autoComplete="family-name"
+            />
+          </Field>
+          <Field label="Email address">
+            <input
+              className={inputClass}
+              type="email"
+              value={candidate.email}
+              onChange={(event) => field("email", event.target.value)}
+              autoComplete="email"
+            />
+          </Field>
+          {profileVerified && (
+            <p
+              className="rounded-xl border border-[#dce5ef] bg-[#f7faff] p-4 text-sm leading-6 text-[#315274] sm:col-span-2"
+              role="status"
             >
-              Personal referral link · no source selection collected
-            </div>
+              We found your saved details. Please check that they are up to
+              date, and edit anything that has changed.
+            </p>
+          )}
+          <Field label="Phone number">
+            <input
+              className={inputClass}
+              type="tel"
+              value={candidate.phone}
+              onChange={(event) => field("phone", event.target.value)}
+              autoComplete="tel"
+            />
+          </Field>
+          <Field label="Country">
+            <input
+              className={inputClass}
+              value={candidate.country}
+              onChange={(event) => field("country", event.target.value)}
+              autoComplete="country-name"
+            />
+          </Field>
+          <Field
+            label="How are we related?"
+            hint="Choose the option that best describes your connection to the employee who shared this referral link."
+          >
+            <select
+              className={inputClass}
+              value={candidate.relationship}
+              onChange={(event) => field("relationship", event.target.value)}
+            >
+              {relationshipOptions.map(({ value, label }) => (
+                <option value={value} key={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Current employer (optional)">
+            <input
+              className={inputClass}
+              value={candidate.currentCompany}
+              onChange={(event) => field("currentCompany", event.target.value)}
+            />
+          </Field>
+          <Field label="Current title (optional)">
+            <input
+              className={inputClass}
+              value={candidate.currentTitle}
+              onChange={(event) => field("currentTitle", event.target.value)}
+            />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field
+              label="Opportunity source"
+              hint="This flow starts from a personal referral link and does not collect referral source details."
+            >
+              <div
+                className={`${inputClass} flex items-center text-sm text-[#526174]`}
+              >
+                Personal referral link · no source selection collected
+              </div>
+            </Field>
+          </div>
+        </div>
+      )}
+      {!candidate.country && !editing && (
+        <div className="mt-5">
+          <Field label="Country">
+            <input
+              className={inputClass}
+              value={candidate.country}
+              onChange={(event) => field("country", event.target.value)}
+              autoComplete="country-name"
+            />
           </Field>
         </div>
-      </div>
-      <ActionRow back={onBack} backLabel={backLabel} next={onNext} />
+      )}
+      {!candidate.country && !editing && (
+        <p className="mt-2 text-xs text-[#637287]">
+          Add the country you currently live in to continue.
+        </p>
+      )}
+      {showActions && (
+        <ActionRow back={onBack} backLabel={backLabel} next={onNext} />
+      )}
     </div>
   );
 }
@@ -1580,6 +1737,7 @@ function ResumeStep({
   onNext,
   readiness,
   uploading,
+  showActions = true,
 }: {
   localResume: LocalFile | null;
   onChoose: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -1593,21 +1751,20 @@ function ResumeStep({
     parserStatus: string;
   } | null;
   uploading: boolean;
+  showActions?: boolean;
 }) {
   return (
     <div>
       <p className="text-sm leading-6 text-[#526174]">
-        We need to read your first name, last name, email, and phone from the
-        resume itself. Typing those details above does not replace them in the
-        document.
+        I&apos;ll pick up the details from there. Your resume needs readable
+        name, email and phone details for the referral form.
       </p>
       <label className="mt-5 block cursor-pointer rounded-xl border border-dashed border-[#a9c2dc] p-4 transition hover:bg-[#f6faff]">
         <span className="block text-sm font-semibold text-[#2c4460]">
           Choose a resume file from this device
         </span>
         <span className="mt-1 block text-xs leading-5 text-[#526174]">
-          PDF or DOCX · up to 4 MiB · checked for supported format and readable
-          text
+          PDF or DOCX · up to 4 MiB
         </span>
         <input
           className="mt-3 block w-full text-sm text-[#526174] file:mr-3 file:rounded-full file:border-0 file:bg-[#e8f1ff] file:px-4 file:py-2 file:text-xs file:font-semibold file:text-[#2456c7]"
@@ -1651,9 +1808,11 @@ function ResumeStep({
         limits. These checks are not a full antivirus scan and cannot detect
         every malware threat.
       </p>
-      <div className="mt-6">
-        <ActionRow back={onBack} next={onNext} />
-      </div>
+      {showActions && (
+        <div className="mt-6">
+          <ActionRow back={onBack} next={onNext} />
+        </div>
+      )}
     </div>
   );
 }
@@ -1672,6 +1831,7 @@ function ShowcaseStep({
   backLabel,
   onNext,
   uploading,
+  showActions = true,
 }: {
   choice: "yes" | "no" | "";
   setChoice: (choice: "yes" | "no") => void;
@@ -1687,12 +1847,13 @@ function ShowcaseStep({
   backLabel: string;
   onNext: () => void;
   uploading: boolean;
+  showActions?: boolean;
 }) {
   return (
     <div>
       <p className="max-w-xl text-sm leading-6 text-[#526174]">
-        Your resume is the main item for review. Add a note or work sample only
-        if it helps explain your experience.
+        Optional. A relevant project, something you&apos;ve built, or anything
+        that helps me understand your fit for the role.
       </p>
       <button
         type="button"
@@ -1709,7 +1870,7 @@ function ShowcaseStep({
           >
             <textarea
               className={`${inputClass} min-h-32 resize-y py-3`}
-              maxLength={1000}
+              maxLength={500}
               value={note}
               onChange={(event) => setNote(event.target.value)}
               placeholder="A project, your contribution, or a result you’re proud of…"
@@ -1787,7 +1948,9 @@ function ShowcaseStep({
           </div>
         </div>
       )}
-      <ActionRow back={onBack} backLabel={backLabel} next={onNext} />
+      {showActions && (
+        <ActionRow back={onBack} backLabel={backLabel} next={onNext} />
+      )}
     </div>
   );
 }
@@ -1970,7 +2133,7 @@ function ReviewStep({
           disabled={submitting}
           className="min-h-11 rounded-full bg-[#2456c7] px-6 text-sm font-semibold text-white transition hover:bg-[#1b46aa] disabled:cursor-wait disabled:opacity-60"
         >
-          {submitting ? "Submitting…" : "Submit personal request"}{" "}
+          {submitting ? "Sending…" : "Send my request"}{" "}
           <span aria-hidden="true">→</span>
         </button>
       </div>
@@ -1985,7 +2148,7 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
-function CompleteStep({ submittedId }: { submittedId: string }) {
+function CompleteStep() {
   return (
     <div>
       <span className="grid size-12 place-items-center rounded-full bg-[#e8f4ff] text-xl text-[#2867bb]">
@@ -1996,10 +2159,6 @@ function CompleteStep({ submittedId }: { submittedId: string }) {
         you. This is not an EA job application, and no referral has been
         submitted yet.
       </p>
-      <div className="mt-5 rounded-xl bg-[#f1f6fc] p-4 text-sm">
-        <span className="text-xs text-[#526174]">REQUEST RECEIPT</span>
-        <p className="mt-1 font-mono text-[#2456c7]">{submittedId}</p>
-      </div>
       <Link
         href="/status"
         className="mt-5 inline-flex min-h-11 items-center rounded-full border border-[#c9d9ea] px-5 text-sm font-semibold text-[#2456c7]"

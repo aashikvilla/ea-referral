@@ -213,7 +213,7 @@ test("invalid IDs are rejected before an external request", async () => {
   assert.equal(result.status, "unknown");
 });
 
-test("the public route returns only verified listing metadata and does not write a job", async () => {
+test("the public route persists a verified open listing and returns no internal job ID", async () => {
   const originalFetch = globalThis.fetch;
   const priorEnv = Object.fromEntries(
     [
@@ -238,6 +238,27 @@ test("the public route returns only verified listing metadata and does not write
   globalThis.fetch = async (url, init) => {
     if (new URL(String(url)).hostname === "supabase.example.invalid") {
       backendCalls.push({ url: String(url), method: init?.method ?? "GET" });
+      if (String(url).endsWith("/rpc/ea_referral_upsert_verified_open_job")) {
+        const args = JSON.parse(String(init.body));
+        assert.equal(args.p_listing.canonicalJobId, canonicalJobId);
+        return Response.json({
+          job: {
+            id: "00000000-0000-4000-8000-000000000010",
+            canonical_job_id: canonicalJobId,
+            title: "Product Analyst",
+            team: "EA SPORTS",
+            location: "Vancouver, BC",
+            locations: ["Vancouver, BC"],
+            employment_type: "Full time",
+            official_url: `https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/${canonicalJobId.slice(3)}`,
+            description: "Build useful products.",
+            status: "open",
+            availability: "open",
+            availability_source: "official",
+          },
+          slotStatus: "available",
+        });
+      }
       return new Response("[]", {
         headers: { "content-type": "application/json" },
       });
@@ -260,8 +281,10 @@ test("the public route returns only verified listing metadata and does not write
     assert.equal(Object.hasOwn(body, "jobId"), false);
     assert.equal(body.referralState, "available");
     assert.equal(
-      backendCalls.some((call) => call.method === "POST"),
-      false,
+      backendCalls.some((call) =>
+        call.url.endsWith("/rpc/ea_referral_upsert_verified_open_job"),
+      ),
+      true,
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -298,15 +321,20 @@ test("the public route reports reserved and confirmed slots after live verificat
       globalThis.fetch = async (url, init) => {
         const parsed = new URL(String(url));
         if (parsed.hostname === "supabase.example.invalid") {
-          if (parsed.pathname.endsWith("/ea_referral_jobs"))
-            return Response.json([
-              {
+          if (
+            parsed.pathname.endsWith(
+              "/rpc/ea_referral_upsert_verified_open_job",
+            )
+          )
+            return Response.json({
+              job: {
                 id: "00000000-0000-4000-8000-000000000010",
                 canonical_job_id: canonicalJobId,
+                title: "Product Analyst",
+                official_url: `https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/${canonicalJobId.slice(3)}`,
               },
-            ]);
-          if (parsed.pathname.endsWith("/ea_referral_slots"))
-            return Response.json([{ status: slotStatus }]);
+              slotStatus,
+            });
           throw new Error(`Unexpected database call ${parsed.pathname}`);
         }
         return fetcher(url, init);

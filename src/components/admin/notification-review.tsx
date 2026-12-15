@@ -405,16 +405,16 @@ export default function NotificationReview() {
           {sendResult && connectedOwner && (
             <Panel title="Latest send result">
               <Notice>
-                Server report: {sendResult.sent} sent, {sendResult.failed}{" "}
-                failed, {sendResult.skipped} skipped. Email delivery does not
-                change candidate statuses.
+                Email provider accepted {sendResult.sent} message(s),{" "}
+                {sendResult.failed} failed, {sendResult.skipped} skipped.
+                Delivery confirmation arrives separately.
               </Notice>
               {sendResult.failed > 0 && (
                 <p className="mt-3 text-sm leading-6 text-[#785f32]">
                   The API reports {sendResult.failed} failure(s) but does not
                   identify failed recipient IDs. Each person below is shown as
-                  sent only if the refreshed outbox preview confirms it; the
-                  rest remain unconfirmed.
+                  provider acceptance only if the refreshed outbox preview
+                  confirms it; the rest remain unconfirmed.
                 </p>
               )}
               <div className="mt-4 space-y-2">
@@ -422,16 +422,21 @@ export default function NotificationReview() {
                   const latest = preview?.recipients.find(
                     (item) => item.applicationId === recipient.applicationId,
                   );
-                  const sent = latest?.deliveryStatus === "already_sent";
-                  const label = sent
-                    ? "Sent"
-                    : latest?.deliveryStatus === "in_progress"
-                      ? "Sending"
-                      : latest?.deliveryStatus === "cancelled"
-                        ? "Cancelled"
-                        : sendResult.failed
-                          ? "Delivery not confirmed"
-                          : "Not sent";
+                  const delivered = latest?.deliveryStatus === "delivered";
+                  const label = delivered
+                    ? "Delivered"
+                    : latest?.deliveryStatus === "bounced"
+                      ? "Bounced"
+                      : latest?.deliveryStatus === "provider_accepted" ||
+                          latest?.deliveryStatus === "already_sent"
+                        ? "Provider accepted"
+                        : latest?.deliveryStatus === "in_progress"
+                          ? "Sending"
+                          : latest?.deliveryStatus === "cancelled"
+                            ? "Cancelled"
+                            : sendResult.failed
+                              ? "Delivery not confirmed"
+                              : "Not sent";
                   return (
                     <div
                       key={recipient.applicationId}
@@ -440,7 +445,7 @@ export default function NotificationReview() {
                       <span className="text-sm text-[#385548]">
                         {recipient.firstName} · {recipient.email}
                       </span>
-                      <DeliveryPill label={label} sent={sent} />
+                      <DeliveryPill label={label} sent={delivered} />
                     </div>
                   );
                 })}

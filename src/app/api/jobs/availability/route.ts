@@ -29,14 +29,10 @@ export async function POST(request: Request) {
 
     const availability = await checkEaListingAvailability(canonicalJobId);
     let referralState: "available" | "reserved" | "confirmed" = "available";
-    if (availability.status === "open") {
+    if (availability.status === "open" && availability.listing) {
       const repo = getReferralRepository();
-      const job = await repo.getJobByCanonicalJobId(canonicalJobId);
-      if (job) {
-        const slot = await repo.getReferralSlot(job.id);
-        if (slot?.status === "confirmed") referralState = "confirmed";
-        else if (slot?.status === "reserved") referralState = "reserved";
-      }
+      const persisted = await repo.upsertVerifiedOpenJob(availability.listing);
+      referralState = persisted.slotStatus;
     }
     return json({ ok: true, ...availability, referralState });
   } catch (error) {

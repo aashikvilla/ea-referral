@@ -5,27 +5,15 @@ import {
   CandidateShell,
   Eyebrow,
 } from "@/components/candidate/candidate-shell";
+import { candidateCopy } from "@/components/candidate/candidate-copy";
 
 type Status = {
   id: string;
-  jobId: string;
   jobTitle: string;
   status: string;
   submittedAt: string;
-};
-
-const labels: Record<string, string> = {
-  submitted: "Received",
-  processing: "Received",
-  correction_required: "Action needed",
-  eligibility_review: "Eligibility check",
-  needs_clarification: "Eligibility check",
-  ready_for_review: "Under review",
-  shortlisted: "Under review",
-  selected_pending_submission: "Under review",
-  referral_confirmed: "Referral submitted",
-  not_selected: "Referral not available",
-  slot_filled_other: "Referral not available",
+  actionRequired?: "clarification" | "resume_correction";
+  message?: string;
 };
 
 export default function StatusPage() {
@@ -36,6 +24,8 @@ export default function StatusPage() {
   const [statuses, setStatuses] = useState<Status[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyRequestId, setBusyRequestId] = useState("");
+  const [replies, setReplies] = useState<Record<string, string>>({});
 
   async function requestCode() {
     setBusy(true);
@@ -93,19 +83,109 @@ export default function StatusPage() {
     }
   }
 
+  async function updateRequest(
+    item: Status,
+    action: "clarification_response" | "withdraw",
+  ) {
+    if (
+      action === "withdraw" &&
+      !window.confirm(
+        "Withdraw this referral request? This can’t be undone here.",
+      )
+    )
+      return;
+    setBusyRequestId(item.id);
+    setMessage("");
+    try {
+      const response = await fetch(
+        `/api/status/${encodeURIComponent(item.id)}`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action,
+            ...(action === "clarification_response"
+              ? { message: replies[item.id] ?? "" }
+              : {}),
+          }),
+        },
+      );
+      const value = await response.json();
+      if (!response.ok)
+        throw new Error(value.message || "That update could not be saved.");
+      setStatuses((current) =>
+        current.map((status) =>
+          status.id === item.id ? { ...status, ...value.status } : status,
+        ),
+      );
+      setReplies((current) => ({ ...current, [item.id]: "" }));
+      setMessage(
+        action === "withdraw"
+          ? "Your request was withdrawn."
+          : "Thanks, your reply is in.",
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "That update could not be saved.",
+      );
+    } finally {
+      setBusyRequestId("");
+    }
+  }
+
+  async function replaceResume(item: Status, file: File) {
+    setBusyRequestId(item.id);
+    setMessage("");
+    const form = new FormData();
+    form.set("file", file);
+    try {
+      const response = await fetch(
+        `/api/status/${encodeURIComponent(item.id)}/resume`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          body: form,
+        },
+      );
+      const value = await response.json();
+      if (!response.ok)
+        throw new Error(value.message || "The resume could not be updated.");
+      setStatuses((current) =>
+        current.map((status) =>
+          status.id === item.id ? { ...status, ...value.status } : status,
+        ),
+      );
+      setMessage(
+        value.readiness?.ready
+          ? "Your updated resume is in."
+          : "The resume needs readable name, email, and phone details. Please check the file and try again.",
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "The resume could not be updated.",
+      );
+    } finally {
+      setBusyRequestId("");
+    }
+  }
+
   return (
     <CandidateShell>
       <section className="mx-auto max-w-3xl px-5 pt-10 pb-10 sm:px-8 sm:pt-16">
-        <Eyebrow>Request status</Eyebrow>
+        <Eyebrow>Check my status</Eyebrow>
         <h1 className="mt-4 font-serif text-5xl leading-tight tracking-[-0.04em] text-[#142b4b]">
-          A clear update, when you need it.
+          {candidateCopy.status.heading}
         </h1>
         {!verified ? (
           <div className="mt-8 rounded-2xl border border-[#dce5ef] bg-white p-6">
             <p className="leading-7 text-[#526174]">
-              Enter the email address on your request. A one-time code confirms
-              it’s yours before we show your saved details and status. No
-              candidate account is needed.
+              {candidateCopy.status.support} I&apos;ll send a one-time code to
+              confirm it&apos;s yours before showing your requests.
             </p>
             <label className="mt-5 block text-sm font-semibold text-[#294c78]">
               Email address
@@ -164,12 +244,88 @@ export default function StatusPage() {
                     {item.jobTitle}
                   </h2>
                   <p className="mt-2 text-sm text-[#526174]">
-                    {labels[item.status] ?? "Under review"}
+                    {candidateCopy.status.labels[item.status] ?? "Under review"}
                   </p>
-                  <p className="mt-1 text-xs text-[#637287]">
-                    Received {new Date(item.submittedAt).toLocaleDateString()} ·{" "}
-                    {item.jobId.replace("EA:", "")}
+                  <p className="mt-2 text-sm leading-6 text-[#637287]">
+                    {candidateCopy.status.details[item.status] ??
+                      "I’ll update you here when there’s news."}
                   </p>
+                  {item.message && (
+                    <p className="mt-3 rounded-xl bg-[#f2f8ff] px-4 py-3 text-sm leading-6 text-[#405a76]">
+                      {item.message}
+                    </p>
+                  )}
+                  <p className="mt-3 text-xs text-[#637287]">
+                    Updated {new Date(item.submittedAt).toLocaleDateString()}
+                  </p>
+                  {item.actionRequired === "clarification" && (
+                    <div className="mt-4 border-t border-[#edf2f7] pt-4">
+                      <label className="block text-sm font-semibold text-[#294c78]">
+                        Reply to my question
+                        <textarea
+                          className="mt-2 min-h-24 w-full rounded-xl border border-[#c9d6e4] bg-white px-3 py-2 text-sm font-normal text-[#172338] outline-none focus:border-[#2456c7] focus:ring-2 focus:ring-[#2456c7]/15"
+                          maxLength={2000}
+                          value={replies[item.id] ?? ""}
+                          onChange={(event) =>
+                            setReplies((current) => ({
+                              ...current,
+                              [item.id]: event.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={
+                          busyRequestId === item.id ||
+                          !(replies[item.id] ?? "").trim()
+                        }
+                        onClick={() =>
+                          void updateRequest(item, "clarification_response")
+                        }
+                        className="mt-3 min-h-11 rounded-full bg-[#2456c7] px-5 text-sm font-semibold text-white disabled:opacity-60"
+                      >
+                        {busyRequestId === item.id
+                          ? "Sending…"
+                          : "Send my reply"}
+                      </button>
+                    </div>
+                  )}
+                  {item.actionRequired === "resume_correction" && (
+                    <label className="mt-4 inline-flex min-h-11 cursor-pointer items-center rounded-full bg-[#2456c7] px-5 text-sm font-semibold text-white">
+                      {busyRequestId === item.id
+                        ? "Updating…"
+                        : "Upload updated resume"}
+                      <input
+                        className="sr-only"
+                        type="file"
+                        accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        disabled={busyRequestId === item.id}
+                        onChange={(event) => {
+                          const file = event.currentTarget.files?.[0];
+                          if (file) void replaceResume(item, file);
+                          event.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                  )}
+                  {[
+                    "submitted",
+                    "processing",
+                    "correction_required",
+                    "eligibility_review",
+                    "needs_clarification",
+                    "ready_for_review",
+                  ].includes(item.status) && (
+                    <button
+                      type="button"
+                      disabled={busyRequestId === item.id}
+                      onClick={() => void updateRequest(item, "withdraw")}
+                      className="mt-4 ml-3 min-h-11 text-sm font-semibold text-[#526174] underline underline-offset-4 disabled:opacity-60"
+                    >
+                      Withdraw request
+                    </button>
+                  )}
                 </article>
               ))
             ) : (

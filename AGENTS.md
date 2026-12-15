@@ -36,3 +36,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Candidate-facing work
+
+Before changing candidate copy or UI, read [Voice and intent](docs/VOICE_AND_INTENT.md). Product behavior belongs in [Product requirements](docs/PRD.md), user-visible behavior belongs in [User flow](docs/USERFLOW.md), and only verified behavior belongs in the [User guide](docs/EA_Referral_Assistant_User_Guide.md). Keep candidate copy in the centralized candidate copy module where practical. Do not document planned or mocked behavior as proven.

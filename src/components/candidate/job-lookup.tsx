@@ -3,6 +3,8 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { normalizeCanonicalJobId } from "@/lib/domain/validation";
+import { candidateCopy } from "./candidate-copy";
+import { trackCandidateEvent } from "./candidate-analytics";
 
 type ListingAvailability = {
   canonicalJobId: string;
@@ -36,6 +38,7 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
     setResult(null);
     const canonicalJobId = normalizeCanonicalJobId(value);
     if (!canonicalJobId) {
+      trackCandidateEvent("invalid_job");
       setMessage(
         "Enter an EA job ID or a supported official EA Careers job link.",
       );
@@ -44,6 +47,7 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
     if (checking) return;
 
     setChecking(true);
+    trackCandidateEvent("job_lookup");
     try {
       const response = await fetch("/api/jobs/availability", {
         method: "POST",
@@ -65,6 +69,14 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
         return;
       }
       setResult(payload);
+      trackCandidateEvent(
+        payload.status === "open"
+          ? "role_verified_open"
+          : payload.status === "closed"
+            ? "role_closed"
+            : "role_availability_unknown",
+        payload.status === "open" ? canonicalJobId : undefined,
+      );
     } catch {
       setMessage(
         "EA’s listing could not be verified. No request was created. Retry or browse EA Careers.",
@@ -86,6 +98,7 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
       HANDOFF_KEY,
       JSON.stringify({ canonicalJobId: result.canonicalJobId }),
     );
+    trackCandidateEvent("intake_started", result.canonicalJobId);
     router.push(`/referral/${result.canonicalJobId.slice(3)}`);
   }
 
@@ -105,7 +118,10 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
         aria-busy={checking}
       >
         <label className="block text-sm font-semibold text-[#294c78]">
-          EA job ID or official Careers link
+          {candidateCopy.lookup.heading}
+          <span className="mt-1 block font-normal text-[#637287]">
+            {candidateCopy.lookup.support}
+          </span>
           <input
             className="mt-2 min-h-12 w-full rounded-2xl border border-[#cfdae8] bg-white px-4 text-sm font-normal text-[#233a58] outline-none placeholder:text-[#8797aa] focus:border-[#4981d4] focus:ring-4 focus:ring-[#e8f1ff]"
             value={value}
@@ -125,7 +141,7 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
           type="submit"
           disabled={checking}
         >
-          {checking ? "Checking EA Careers…" : "Check this role"}
+          {checking ? "Checking EA Careers…" : candidateCopy.lookup.action}
         </button>
       </form>
       {checking && (
@@ -174,8 +190,7 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
               <p className="mt-1 text-sm text-[#526174]">
                 {[result.listing?.team, result.listing?.location]
                   .filter(Boolean)
-                  .join(" · ") || "EA Careers"}{" "}
-                · {result.canonicalJobId}
+                  .join(" · ") || "EA Careers"}
               </p>
               <a
                 className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-[#2456c7] underline underline-offset-4"
@@ -196,8 +211,8 @@ export function JobLookup({ initialJobId = "" }: { initialJobId?: string }) {
               ) : slotBusy ? (
                 <p className="mt-3 text-sm leading-6 text-[#526174]">
                   {result.referralState === "reserved"
-                    ? "A referral is being prepared for this role. Requests are paused for now."
-                    : "The referral slot for this role is filled. Ask another EA employee about a referral."}
+                    ? candidateCopy.lookup.reserved
+                    : candidateCopy.lookup.referred}
                 </p>
               ) : null}
             </>

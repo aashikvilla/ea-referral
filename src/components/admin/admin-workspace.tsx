@@ -18,6 +18,7 @@ import type {
   UpdateJobInput,
 } from "@/lib/domain/types";
 import { checkEligibility } from "@/lib/domain/eligibility";
+import { normalizeCanonicalJobId } from "@/lib/domain/validation";
 import { getReferralSlot, isIntakeAvailable } from "@/lib/domain/slots";
 import type { AssessmentResult } from "@/server/assessment";
 
@@ -325,8 +326,14 @@ function AppRow({
 }
 
 function Dashboard() {
-  const { jobs, candidates, applications, activity, funnelMetrics } =
-    useWorkspace();
+  const {
+    jobs,
+    candidates,
+    applications,
+    activity,
+    funnelMetrics,
+    funnelByJob,
+  } = useWorkspace();
   const pending = applications.filter(
     (a) =>
       !["referral_confirmed", "not_selected", "slot_filled_other"].includes(
@@ -336,6 +343,15 @@ function Dashboard() {
   const actionNeeded = applications.filter(
     (a) =>
       a.status === "correction_required" || a.status === "eligibility_review",
+  );
+  const newRequests = applications.filter((a) =>
+    ["submitted", "processing", "ready_for_review"].includes(a.status),
+  );
+  const waitingOnCandidate = applications.filter((a) =>
+    ["needs_clarification", "correction_required"].includes(a.status),
+  );
+  const awaitingPortal = applications.filter(
+    (a) => a.status === "selected_pending_submission",
   );
   const referred = applications.filter(
     (application) => application.status === "referral_confirmed",
@@ -356,14 +372,14 @@ function Dashboard() {
       </Notice>
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          label="Verified role visits"
+          label="Verified role interest"
           value={funnelMetrics.verifiedRoleVisits}
-          note="Unique verified candidate and role pairs · 30 days"
+          note="Unique pseudonymous sessions · 30 days"
         />
         <Metric
-          label="Intake starters"
+          label="Intake started"
           value={funnelMetrics.intakeStarts}
-          note="Unique verified candidate and role pairs · 30 days"
+          note="Unique pseudonymous sessions · 30 days"
         />
         <Metric
           label="Requests received"
@@ -434,8 +450,68 @@ function Dashboard() {
               ))}
           </div>
           <p className="mt-4 border-t border-[#edf1ee] pt-3 text-xs leading-5 text-[#89958e]">
-            Funnel counts reflect verified candidate and role pairs. A person
-            who visits more than one role is counted once for each role.
+            Funnel counts reflect pseudonymous browser sessions. They do not
+            represent unique people, and returning sessions may be counted
+            again.
+          </p>
+        </Panel>
+        <Panel
+          title="Funnel by role"
+          action={
+            <span className="text-xs text-[#87938c]">Rolling 30 days</span>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-left text-xs">
+              <thead className="text-[#7a8981]">
+                <tr>
+                  <th className="pr-3 pb-2 font-medium">Role</th>
+                  <th className="px-2 pb-2 font-medium">Visits</th>
+                  <th className="px-2 pb-2 font-medium">Started</th>
+                  <th className="px-2 pb-2 font-medium">Checks</th>
+                  <th className="px-2 pb-2 font-medium">Requests</th>
+                  <th className="pb-2 pl-2 font-medium">Confirmed</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#edf1ee]">
+                {jobs.map((job) => {
+                  const metrics = funnelByJob[job.id] ?? {};
+                  return (
+                    <tr key={job.id}>
+                      <th className="py-2 pr-3 font-medium text-[#385548]">
+                        {job.title}
+                      </th>
+                      <td className="px-2 py-2">
+                        {metrics.candidate_role_view ?? 0}
+                      </td>
+                      <td className="px-2 py-2">
+                        {metrics.intake_started ?? 0}
+                      </td>
+                      <td className="px-2 py-2">
+                        {metrics.quick_checks_passed ?? 0}
+                      </td>
+                      <td className="px-2 py-2">
+                        {metrics.request_submitted ??
+                          applications.filter((app) => app.jobId === job.id)
+                            .length}
+                      </td>
+                      <td className="py-2 pl-2">
+                        {metrics.referral_confirmed ??
+                          applications.filter(
+                            (app) =>
+                              app.jobId === job.id &&
+                              app.status === "referral_confirmed",
+                          ).length}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs leading-5 text-[#89958e]">
+            Activity is grouped by role and pseudonymous browser session. It
+            does not identify unique people.
           </p>
         </Panel>
         <Panel
@@ -480,6 +556,73 @@ function Dashboard() {
             />
           )}
         </Panel>
+      </div>
+      <div className="mt-5 grid gap-5 lg:grid-cols-3">
+        {[
+          {
+            title: "New requests to review",
+            rows: newRequests,
+            empty: "New requests will show up here.",
+          },
+          {
+            title: "Waiting on candidates",
+            rows: waitingOnCandidate,
+            empty: "No one is waiting on a response right now.",
+          },
+          {
+            title: "Selected · portal action needed",
+            rows: awaitingPortal,
+            empty: "No selected candidate is waiting on an EA portal action.",
+          },
+        ].map((queue) => (
+          <Panel
+            key={queue.title}
+            title={queue.title}
+            action={
+              <span className="rounded-full bg-[#eef3fc] px-2.5 py-1 text-xs font-semibold text-[#3459a1]">
+                {queue.rows.length}
+              </span>
+            }
+          >
+            {queue.rows.length ? (
+              <ul className="space-y-2">
+                {queue.rows.slice(0, 5).map((app) => {
+                  const candidate = candidates.find(
+                    (item) => item.id === app.candidateId,
+                  );
+                  const job = jobs.find((item) => item.id === app.jobId);
+                  return (
+                    <li key={app.id}>
+                      <Link
+                        href={`/admin/candidates/${app.id}`}
+                        className="block rounded-xl border border-[#e6ebf3] px-3 py-3 transition hover:border-[#b9c9e8] hover:bg-[#f8faff] focus-visible:outline-[#2456c7]"
+                      >
+                        <span className="flex items-start justify-between gap-2">
+                          <span className="text-sm font-semibold text-[#203553]">
+                            {candidate
+                              ? `${candidate.firstName} ${candidate.lastName}`
+                              : "Candidate details unavailable"}
+                          </span>
+                          <StatusPill value={app.status} />
+                        </span>
+                        <span className="mt-1 block truncate text-xs text-[#64748b]">
+                          {job?.title ?? "Role details unavailable"}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <Empty title="Queue is clear" text={queue.empty} />
+            )}
+            {queue.rows.length > 5 && (
+              <p className="mt-3 text-xs text-[#64748b]">
+                Showing 5 of {queue.rows.length}. Open Jobs to review the rest.
+              </p>
+            )}
+          </Panel>
+        ))}
       </div>
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
@@ -1562,6 +1705,10 @@ function Compare() {
     useWorkspace();
   const [selected, setSelected] = useState<string[]>([]);
   const [filterJob, setFilterJob] = useState("");
+  const [bulkReason, setBulkReason] = useState("not_selected");
+  const [customMessage, setCustomMessage] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState("");
   const pool = applications.filter(
     (app) =>
       (!filterJob || app.jobId === filterJob) &&
@@ -1781,6 +1928,137 @@ function Compare() {
                   </button>
                 ))}
               </div>
+              <div className="mt-5 border-t border-[#e6ebf3] pt-4">
+                <h3 className="text-sm font-semibold text-[#203553]">
+                  Apply one decision to all {active.length} selected requests
+                </h3>
+                <label className="mt-3 block text-xs font-semibold text-[#526174]">
+                  Candidate-facing reason
+                  <select
+                    className={`${input} mt-1`}
+                    value={bulkReason}
+                    onChange={(event) => setBulkReason(event.target.value)}
+                  >
+                    <option value="already_referred">
+                      I already referred someone for this role
+                    </option>
+                    <option value="role_closed">The role has closed</option>
+                    <option value="experience_not_demonstrated">
+                      Required experience was not demonstrated
+                    </option>
+                    <option value="required_evidence_missing">
+                      Required role evidence was missing
+                    </option>
+                    <option value="resume_correction_unresolved">
+                      Requested resume correction is unresolved
+                    </option>
+                    <option value="eligibility_issue">Eligibility issue</option>
+                    <option value="not_selected">
+                      Not selected for my referral
+                    </option>
+                    <option value="custom">Custom message</option>
+                  </select>
+                </label>
+                {bulkReason === "custom" && (
+                  <textarea
+                    className={`${input} mt-3 min-h-20`}
+                    maxLength={1000}
+                    value={customMessage}
+                    onChange={(event) => setCustomMessage(event.target.value)}
+                    aria-label="Custom candidate message"
+                    placeholder="Write a concise, accurate update"
+                  />
+                )}
+                <label className="mt-3 flex items-start gap-2 text-xs leading-5 text-[#526174]">
+                  <input
+                    type="checkbox"
+                    id="bulk-decision-confirm"
+                    className="mt-1 size-4 accent-[#2456c7]"
+                  />
+                  I reviewed the selected requests and confirm this same
+                  decision applies to each one.
+                </label>
+                <button
+                  type="button"
+                  className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#9b584a] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                  disabled={
+                    bulkBusy ||
+                    (bulkReason === "custom" && !customMessage.trim())
+                  }
+                  onClick={async () => {
+                    const confirmation = document.getElementById(
+                      "bulk-decision-confirm",
+                    );
+                    if (
+                      !(confirmation instanceof HTMLInputElement) ||
+                      !confirmation.checked
+                    ) {
+                      setBulkMessage(
+                        "Confirm the selected requests before applying this decision.",
+                      );
+                      return;
+                    }
+                    setBulkBusy(true);
+                    setBulkMessage("");
+                    try {
+                      const response = await fetch(
+                        "/api/admin/applications/bulk-decision",
+                        {
+                          method: "POST",
+                          credentials: "same-origin",
+                          headers: { "content-type": "application/json" },
+                          body: JSON.stringify({
+                            ids: active.map((app) => app.id),
+                            reason: bulkReason,
+                            ...(bulkReason === "custom"
+                              ? { customMessage: customMessage.trim() }
+                              : {}),
+                          }),
+                        },
+                      );
+                      const result: unknown = await response
+                        .json()
+                        .catch(() => null);
+                      if (!response.ok) {
+                        const errorMessage =
+                          result &&
+                          typeof result === "object" &&
+                          "error" in result &&
+                          typeof result.error === "string"
+                            ? result.error
+                            : "The bulk decision was not applied. Refresh and review the selected requests.";
+                        throw new Error(errorMessage);
+                      }
+                      setBulkMessage(
+                        `Decision recorded for ${active.length} requests. Preview and approve any candidate messages separately.`,
+                      );
+                      setSelected([]);
+                    } catch (error) {
+                      setBulkMessage(
+                        error instanceof Error
+                          ? error.message
+                          : "The bulk decision could not be applied.",
+                      );
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                >
+                  {bulkBusy
+                    ? "Applying decision…"
+                    : `Confirm decision for ${active.length} requests`}
+                </button>
+                {bulkMessage && (
+                  <p className="mt-2 text-xs text-[#526174]" role="status">
+                    {bulkMessage}
+                  </p>
+                )}
+                <p className="mt-2 text-xs leading-5 text-[#718077]">
+                  This updates internal status and prepares candidate-facing
+                  messages. It does not send email or change any referral-slot
+                  reservation.
+                </p>
+              </div>
             </Panel>
           )}
         </div>
@@ -1842,7 +2120,26 @@ function ReferralPrep({ applicationId }: { applicationId: string }) {
     { label: "Phone", value: candidate.phone },
     { label: "Country", value: candidate.country },
     { label: "Relationship", value: relationshipLabel(candidate.relationship) },
-    { label: "Actively seeking", value: "Yes · owner confirm" },
+    {
+      label: "Previously applied",
+      value:
+        app.eligibility.previouslyApplied === null
+          ? "Owner confirmation needed"
+          : app.eligibility.previouslyApplied
+            ? "Yes · candidate declared"
+            : "No · candidate declared",
+    },
+    {
+      label: "Previously referred",
+      value:
+        app.eligibility.previouslyReferred === null
+          ? "Owner confirmation needed"
+          : app.eligibility.previouslyReferred
+            ? "Yes · candidate declared"
+            : "No · candidate declared",
+    },
+    { label: "Actively looking", value: "Confirm with candidate" },
+    { label: "Opportunity source", value: "Not captured in this request" },
     {
       label: "In listed location",
       value:
@@ -1853,7 +2150,7 @@ function ReferralPrep({ applicationId }: { applicationId: string }) {
             : "No",
     },
   ];
-  const allText = `${job.title} (${job.canonicalJobId})\n${candidate.firstName} ${candidate.lastName}\n${candidate.email}\n${candidate.phone}\n${candidate.country}\nRelationship: ${relationshipLabel(candidate.relationship)}\nResume: ${app.resume.fileName}\nFit summary: ${fitNote || app.matchSummary}`;
+  const allText = `${job.title} (${job.canonicalJobId})\nOfficial role: ${job.officialUrl}\n${candidate.firstName} ${candidate.lastName}\n${candidate.email}\n${candidate.phone}\nCountry: ${candidate.country}\nRelationship: ${relationshipLabel(candidate.relationship)}\nPreviously applied: ${app.eligibility.previouslyApplied === null ? "Confirm with candidate" : app.eligibility.previouslyApplied ? "Yes" : "No"}\nPreviously referred: ${app.eligibility.previouslyReferred === null ? "Confirm with candidate" : app.eligibility.previouslyReferred ? "Yes" : "No"}\nIn listed location: ${app.eligibility.inListedLocation === null ? "Confirm with candidate" : app.eligibility.inListedLocation ? "Yes" : "No"}\nActively looking: Confirm with candidate\nResume: ${app.resume.fileName}\nFit summary: ${fitNote || app.matchSummary}`;
   async function copy(label: string, value: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -2405,6 +2702,7 @@ function Settings() {
       />
       <div className="grid gap-5 xl:grid-cols-[1fr_1fr]">
         <div className="space-y-5">
+          <OutsideReferralForm />
           <Panel title="Workspace access">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -2633,6 +2931,135 @@ function Settings() {
         </div>
       </div>
     </>
+  );
+}
+
+function OutsideReferralForm() {
+  const [jobInput, setJobInput] = useState("");
+  const [note, setNote] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function recordReferral(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setMessage("");
+    setError("");
+    const canonicalJobId = normalizeCanonicalJobId(jobInput);
+    if (!canonicalJobId) {
+      setError("Enter a valid EA job ID or official EA Careers link.");
+      return;
+    }
+    if (!confirmed) {
+      setError(
+        "Confirm that the referral was already completed outside this website.",
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/admin/referrals/outside", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          canonicalJobId,
+          ...(note.trim() ? { note: note.trim() } : {}),
+        }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(
+          body &&
+            typeof body === "object" &&
+            "error" in body &&
+            typeof body.error === "string"
+            ? body.error
+            : "The referral could not be recorded. Check the role and try again.",
+        );
+      }
+      setMessage(
+        `Recorded the completed referral for ${canonicalJobId}. New requests for this role are now paused.`,
+      );
+      setJobInput("");
+      setNote("");
+      setConfirmed(false);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The referral could not be recorded.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel title="Already referred someone outside this portal?">
+      <p className="mb-4 text-xs leading-5 text-[#64748b]">
+        Record a referral you completed directly through EA. This uses the same
+        one-referral-per-role limit and pauses new requests for that role.
+      </p>
+      <form
+        className="space-y-3"
+        onSubmit={(event) => void recordReferral(event)}
+      >
+        <label
+          className="block text-xs font-semibold text-[#334155]"
+          htmlFor="outside-referral-job"
+        >
+          EA job ID or official job link
+        </label>
+        <input
+          id="outside-referral-job"
+          className={input}
+          value={jobInput}
+          onChange={(event) => setJobInput(event.target.value)}
+          placeholder="EA:1234567"
+          required
+          maxLength={500}
+        />
+        <label
+          className="block text-xs font-semibold text-[#334155]"
+          htmlFor="outside-referral-note"
+        >
+          Private note{" "}
+          <span className="font-normal text-[#64748b]">(optional)</span>
+        </label>
+        <textarea
+          id="outside-referral-note"
+          className={`${input} min-h-20 resize-y`}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          maxLength={500}
+          placeholder="For your records"
+        />
+        <label className="flex items-start gap-3 text-xs leading-5 text-[#475569]">
+          <input
+            className="mt-1 size-4 accent-[#2456c7]"
+            type="checkbox"
+            checked={confirmed}
+            onChange={(event) => setConfirmed(event.target.checked)}
+          />
+          I confirm I already completed this referral through EA.
+        </label>
+        <button className={button} type="submit" disabled={busy}>
+          {busy ? "Recording…" : "Record completed referral"}
+        </button>
+        {error && (
+          <p className="text-xs text-[#984b3e]" role="alert">
+            {error}
+          </p>
+        )}
+        {message && (
+          <p className="text-xs text-[#326b4d]" role="status">
+            {message}
+          </p>
+        )}
+      </form>
+    </Panel>
   );
 }
 

@@ -73,6 +73,28 @@ export function isProfileVerified(email: string, token: unknown): boolean {
   }
 }
 
+export function verifiedProfileEmail(request: Request): string | null {
+  const token = readProfileVerificationCookie(request);
+  if (!token || token.length > 1_000) return null;
+  const payload = token.split(".")[0];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    ) as { email?: unknown };
+    if (
+      typeof claims.email !== "string" ||
+      claims.email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email) ||
+      !isProfileVerified(claims.email, token)
+    )
+      return null;
+    return claims.email;
+  } catch {
+    return null;
+  }
+}
+
 export function createProfileCode(): string {
   return String(randomInt(100_000, 1_000_000));
 }

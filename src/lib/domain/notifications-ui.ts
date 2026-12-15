@@ -6,7 +6,14 @@ export type NotificationPreviewRecipient = {
   subject: string;
   body: string;
   status: string;
-  deliveryStatus: "ready" | "already_sent" | "in_progress" | "cancelled";
+  deliveryStatus:
+    | "ready"
+    | "provider_accepted"
+    | "delivered"
+    | "bounced"
+    | "already_sent"
+    | "in_progress"
+    | "cancelled";
 };
 
 export type NotificationPreviewData = {
@@ -73,9 +80,15 @@ export function readNotificationPreview(
         "body",
         "status",
       ].some((key) => typeof recipient[key] !== "string") ||
-      !["ready", "already_sent", "in_progress", "cancelled"].includes(
-        String(recipient.deliveryStatus),
-      )
+      ![
+        "ready",
+        "provider_accepted",
+        "delivered",
+        "bounced",
+        "already_sent",
+        "in_progress",
+        "cancelled",
+      ].includes(String(recipient.deliveryStatus))
     )
       return null;
     recipients.push({

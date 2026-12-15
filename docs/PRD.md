@@ -1,43 +1,54 @@
 # Product requirements
 
-## Users and access
+Product behavior lives here. Candidate communication tone lives in [Voice and intent](VOICE_AND_INTENT.md). Current user-visible implementation is described in [User flow](USERFLOW.md) and [User guide](EA_Referral_Assistant_User_Guide.md). Verification status is summarized in [Release evidence](RELEASE_EVIDENCE.md).
 
-- Candidates can check a role and submit a request without creating an account.
-- Email verification can retrieve a saved profile and is required to view status. A verified existing email must verify again before requesting another role.
-- The configured owner signs in with Supabase Auth. Owner APIs must validate the session and match the user ID to the server-side `ADMIN_USER_ID`.
-- Candidate-facing responses must not disclose whether an unverified email belongs to a profile.
+## Product boundary
 
-## Candidate request
+This is Aashik's single-owner personal referral site. It is not an EA recruitment system, ATS, job marketplace, or automated referral service. Candidates can submit requests without an account. Aashik owns every decision and submits referrals manually through EA's internal process.
 
-1. Accept a canonical `EA:<digits>` identifier or documented official EA Careers URL.
-2. Check the exact live role before collecting personal information and recheck before accepting a request. Closed is distinct from unknown. Unknown availability must not admit intake.
-3. Collect the current eligibility answers, contact profile, a resume, and optional supporting information. Current stop conditions are application behavior and must not be described as EA policy without verification.
-4. Accept PDF/DOCX resume and supporting files within implemented size limits. Perform bounded parsing and reject known active document features. These checks are not antivirus scanning.
-5. Preserve role-specific eligibility and evidence. Same-email, same-role retries return the existing application. A different role for an existing candidate requires single-use email verification.
-6. Confirm receipt only after the database accepts the request. A receipt is not an EA application or completed referral.
+## Candidate role check
 
-## Candidate status and follow-up
+- Accept only an EA job ID or documented official EA Careers URL. Normalize to `EA:<digits>` on the server.
+- Check the exact role against the live official listing before collecting candidate details. Distinguish open, closed, and unknown. Unknown, closed, invalid, or mismatched responses stop intake.
+- Persist or refresh a job only after positive live verification. Show the official listing and available metadata.
+- If a role's single slot is reserved or confirmed, stop intake and explain the status clearly.
+- Do not substitute cached availability, third-party listings, or an owner override for failed live verification.
 
-- Email-code status access reveals only requests associated with the verified address.
-- Display status in clear candidate-facing terms without exposing owner notes, evidence ranking, or other candidates' data.
-- Candidate-facing clarification response, public resume correction/replacement, and withdrawal are not complete in the checked-in flow. Do not imply these are supported.
+## Candidate intake
 
-## Owner review and referral slot
+- Keep the primary journey to three meaningful stages after role lookup. Preserve approved application fields while collecting them in context.
+- Stage one collects role-specific prior application/referral answers, prior relationship to Aashik, location answer, relationship category, and source context. Existing eligibility behavior is product behavior, not asserted EA policy. Keep unresolved answers safe and preserve owner review where configured.
+- Stage two starts with PDF/DOCX resume upload. Extract readable name, email, and phone details for a compact editable summary. Extraction is not verification. Manual contact entry cannot bypass missing required resume information. Collect required remaining details and keep optional showcase notes, links, and supporting files collapsed by default.
+- Optional showcase is score-neutral. Notes are limited to 500 characters. Supporting files total at most 10 MiB and current per-file limits remain in force. Do not call bounded format/parser checks antivirus scanning.
+- Stage three shows a compact editable review, privacy disclosure, and “Send my request.” Preserve form state on recoverable errors.
+- The server must recheck the role, slot, identity, eligibility, resume, file restrictions, duplicate state, and rate limits. Store an accepted request atomically and return a generic ID-free success shape. A receipt means only that the request was saved.
 
-- Group requests by canonical role and show relevant candidate details, eligibility, resume readiness, optional evidence, and audit history.
-- Evidence coverage is a heuristic. Any AI assessment is explicitly owner-triggered and advisory.
-- Support owner review actions and private notes. Resume replacement is limited to the candidate's own application and an explicit owner correction request, and invalidates prior evidence assessment.
-- Maintain at most one reservation or confirmed referral per canonical role. A confirmed referral outranks a reservation. Unknown listing availability cannot admit intake.
-- A reservation means the owner still needs to act in EA. Only the owner records a confirmed referral after manual submission.
-- Send notifications only after explicit owner approval of the current preview. A decision does not imply that a candidate was notified.
+## Identity and status
 
-## Quality requirements
+- Verify candidate email before displaying private status. Do not reveal whether an unverified address has requests.
+- Show only requests belonging to the verified email. Never expose owner notes, other candidates, rankings, evidence scores, or internal IDs.
+- Candidate status supports concise updates, clarification responses, requested resume replacement, and pending request withdrawal. Resume replacement creates a version and invalidates prior assessment. Terminal requests are not reopened automatically.
+- Code delivery and all candidate status actions must be proven with the configured provider in isolated UAT before being described as operationally verified.
 
-- Validate untrusted inputs at system boundaries. Keep privileged credentials server-side.
-- Never claim provider success before confirmation. Surface safe, actionable errors and preserve retry paths where possible.
-- Do not use synthetic records in user-facing flows. Tests may use synthetic fixtures and reserved `.invalid` addresses.
-- Mobile-first and accessible interaction, with clear loading, empty, error, and success states.
+## Owner workspace and referral lifecycle
 
-## Known gaps
+- Protect all private owner access with verified Supabase Auth and exact server-side owner ID matching.
+- Group candidate review by canonical role. Show relevant submitted evidence, eligibility, resume readiness, audit history, and optional advisory assessment. Comparison and evidence coverage do not decide for the owner.
+- Shortlisting does not reserve a slot. Selection reserves one slot atomically. A reservation represents pending manual EA action. Only explicit owner confirmation after successful manual EA submission fills the slot.
+- Enforce no more than one reserved or confirmed slot per role. Confirmed referral outranks reservation. Different roles remain independently requestable by one candidate subject to identity verification.
+- Send candidate notifications only after explicit owner approval of the current preview. Delivery claims require provider confirmation.
 
-Provider-backed intake, private uploads, email delivery, owner review, status access, and notifications have not been proven together in an isolated end-to-end run. The visible email-code status flow and legacy signed-in status endpoints are inconsistent. See [User flow](USERFLOW.md) and [Technical overview](TECH.md).
+## Privacy, reliability, and analytics
+
+- Keep private provider credentials server-side and use scoped provider settings. Never read or commit real environment files.
+- Store candidate files privately and authorize access server-side. Reject unsupported files and known active features, while stating that checks do not detect every threat.
+- Fail closed when a required provider is unavailable. Do not use fake user-facing records or simulated provider success.
+- Anonymous funnel analytics may use an ephemeral session key and canonical role identifier. Do not include emails, names, phone numbers, resume text, raw URLs, or candidate-authored text.
+
+## Open policies
+
+These decisions remain open and do not block unrelated work: relocation/location mismatch; complete EA opportunity-source options; mandatory first-submission email verification; reopening terminal requests; data retention period; and justification for current per-file upload limits. Preserve the existing safest compatible behavior and label unresolved policy rather than presenting recommendations as approved policy.
+
+## Known implementation and verification gaps
+
+The current implementation has candidate role lookup, three-stage intake UI, email-code status access and candidate recovery actions in code. This does not prove live provider behavior. See [Release evidence](RELEASE_EVIDENCE.md) for automated checks, unverified integrations, open UAT, documentation, and release gaps. The opportunity-source dropdown remains unavailable because its official values are unverified.

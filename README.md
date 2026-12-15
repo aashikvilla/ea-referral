@@ -2,7 +2,7 @@
 
 A connected single-owner referral workspace for candidate intake, application status, and private owner review. The application uses Supabase for authentication, database records, and private file storage. It does not generate pretend records or submit referrals to EA automatically.
 
-Project documentation is consolidated into four files: [Intent](docs/INTENT.md), [Product requirements](docs/PRD.md), [User flow](docs/USERFLOW.md), and [Technical overview](docs/TECH.md).
+Project documentation distinguishes intent and voice, behavior requirements, current flow, user guidance, architecture, and verification evidence. Read [Intent](docs/INTENT.md), [Voice and intent](docs/VOICE_AND_INTENT.md), [Product requirements](docs/PRD.md), [User flow](docs/USERFLOW.md), [User guide](docs/EA_Referral_Assistant_User_Guide.md), [Technical overview](docs/TECH.md), and [Release evidence](docs/RELEASE_EVIDENCE.md).
 
 ## Run locally
 

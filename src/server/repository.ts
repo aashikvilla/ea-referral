@@ -20,9 +20,35 @@ export type WorkspaceSnapshot = {
   activity: ActivityEvent[];
   slots: ReferralSlot[];
   funnelMetrics: FunnelMetrics;
+  funnelByJob: Record<string, Partial<Record<FunnelEvent, number>>>;
 };
 export type FunnelEvent =
-  "candidate_role_view" | "intake_started" | "quick_checks_passed";
+  | "candidate_role_view"
+  | "intake_started"
+  | "quick_checks_passed"
+  | "portal_visit"
+  | "referral_journey_started"
+  | "job_lookup"
+  | "role_verified_open"
+  | "role_closed"
+  | "role_availability_unknown"
+  | "invalid_job"
+  | "referral_slot_reserved"
+  | "referral_slot_filled"
+  | "personally_known_bypass"
+  | "prior_application_exit"
+  | "prior_referral_exit"
+  | "location_outcome"
+  | "eligibility_completed"
+  | "resume_uploaded"
+  | "resume_validation_failed"
+  | "resume_reuploaded"
+  | "resume_ready"
+  | "showcase_expanded"
+  | "request_submitted"
+  | "candidate_reviewed"
+  | "candidate_selected"
+  | "notification_result";
 export type CandidateStatusSummary = {
   id: string;
   jobId: string;
@@ -30,6 +56,16 @@ export type CandidateStatusSummary = {
   submittedAt: string;
   jobTitle: string;
   eligibility?: EligibilityAnswers;
+  actionRequired?: "clarification" | "resume_correction";
+  message?: string;
+};
+
+export type PublicStatusSummary = Pick<
+  CandidateStatusSummary,
+  "id" | "status" | "submittedAt" | "jobTitle"
+> & {
+  actionRequired?: "clarification" | "resume_correction";
+  readiness?: { ready: boolean; missingFields: string[] };
 };
 export type VerifiedApplicationInput = CreateApplicationInput & {
   profileVerified: boolean;
@@ -92,7 +128,14 @@ export type DeletionRequestSummary = {
 export type NotificationOutboxEntry = {
   id: string;
   idempotencyKey: string;
-  status: "pending" | "sending" | "sent" | "failed" | "cancelled";
+  status:
+    | "pending"
+    | "sending"
+    | "provider_accepted"
+    | "delivered"
+    | "bounced"
+    | "failed"
+    | "cancelled";
   payload: Record<string, unknown>;
 };
 
@@ -150,6 +193,15 @@ export interface ReferralRepository {
   getReferralSlot(jobId: string): Promise<ReferralSlot | null>;
   getJobById(id: string): Promise<Job | null>;
   getJobByCanonicalJobId(canonicalJobId: string): Promise<Job | null>;
+  upsertVerifiedOpenJob(listing: VerifiedApplicationInput["listing"]): Promise<{
+    job: Job;
+    slotStatus: "available" | "reserved" | "confirmed";
+  }>;
+  recordOutsideReferral(
+    canonicalJobId: string,
+    note: string | null,
+    actorId: string,
+  ): Promise<ReferralSlot>;
   createJob(input: CreateJobInput, actorId: string): Promise<Job>;
   updateJob(id: string, input: UpdateJobInput, actorId: string): Promise<Job>;
   getWorkspace(): Promise<WorkspaceSnapshot>;
@@ -171,6 +223,24 @@ export interface ReferralRepository {
   listCandidateStatusesByEmail(
     email: string,
   ): Promise<CandidateStatusSummary[]>;
+  respondToCandidateStatus(
+    email: string,
+    applicationId: string,
+    action: "clarification_response" | "withdraw",
+    message?: string,
+  ): Promise<PublicStatusSummary>;
+  replaceCandidateResume(
+    email: string,
+    applicationId: string,
+    input: {
+      storagePath: string;
+      fileName: string;
+      fileSize: number;
+      fileType: string;
+      parserStatus: "ready" | "correction_required";
+      parsedFields: Record<string, boolean>;
+    },
+  ): Promise<PublicStatusSummary>;
   claimPublicSubmissionAttempt(rateLimitKey: string): Promise<void>;
   updateApplication(
     id: string,
@@ -184,6 +254,12 @@ export interface ReferralRepository {
     adminNote: string | null,
     actorId: string,
   ): Promise<Application>;
+  bulkDeclineApplications(input: {
+    ids: string[];
+    reason: string;
+    customMessage?: string;
+    actorId: string;
+  }): Promise<{ updatedCount: number; candidateMessage: string }>;
   reserveReferral(
     jobId: string,
     applicationId: string,
@@ -210,6 +286,12 @@ export interface ReferralRepository {
     jobId: string | null,
     candidateAuthUserId: string,
   ): Promise<void>;
+  claimAnalyticsAttempt(rateLimitKey: string): Promise<void>;
+  recordAnonymousFunnelEvent(
+    event: FunnelEvent,
+    jobId: string | null,
+    sessionKey: string,
+  ): Promise<void>;
   listNotificationOutbox(
     idempotencyKeys: string[],
   ): Promise<NotificationOutboxEntry[]>;
@@ -217,6 +299,10 @@ export interface ReferralRepository {
   claimNotification(id: string): Promise<boolean>;
   updateNotificationStatus(
     id: string,
-    status: "sent" | "failed",
+    status: "provider_accepted" | "delivered" | "bounced" | "failed",
+    providerMessageId?: string,
   ): Promise<void>;
+  getNotificationByProviderId(
+    providerMessageId: string,
+  ): Promise<NotificationOutboxEntry | null>;
 }

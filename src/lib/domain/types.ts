@@ -13,7 +13,8 @@ export type ApplicationStatus =
   | "selected_pending_submission"
   | "referral_confirmed"
   | "not_selected"
-  | "slot_filled_other";
+  | "slot_filled_other"
+  | "withdrawn";
 
 export type Relationship =
   | "current_ea_employee"
@@ -113,6 +114,8 @@ export type Application = {
   fitNote?: string;
   projectLinks: string[];
   adminNote?: string;
+  candidateMessage?: string;
+  candidateResponse?: string;
 };
 
 export type CreateJobInput = Pick<

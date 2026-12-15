@@ -133,7 +133,7 @@ test("connected config is explicit; disabled mode reports no authenticated sessi
   );
 });
 
-test("intake analytics require same-origin verified auth and reject invalid funnel claims", async () => {
+test("intake analytics require same-origin pseudonymous sessions and reject invalid funnel claims", async () => {
   configure();
   const noToken = await recordIntakeAnalytics(
     new Request("https://referral.example.invalid/api/analytics/intake", {
@@ -145,10 +145,11 @@ test("intake analytics require same-origin verified auth and reject invalid funn
       body: JSON.stringify({
         jobId: "00000000-0000-4000-8000-000000000010",
         event: "candidate_role_view",
+        sessionKey: "anonymous-session-1234",
       }),
     }),
   );
-  assert.equal(noToken.status, 401);
+  assert.equal(noToken.status, 400);
 
   globalThis.fetch = async () => {
     throw new Error("Auth provider is unavailable in this contract test.");
@@ -164,6 +165,7 @@ test("intake analytics require same-origin verified auth and reject invalid funn
       body: JSON.stringify({
         jobId: "00000000-0000-4000-8000-000000000010",
         event: "quick_checks_passed",
+        sessionKey: "anonymous-session-1234",
         eligibility: {
           previouslyApplied: true,
           previouslyReferred: false,
@@ -173,7 +175,7 @@ test("intake analytics require same-origin verified auth and reject invalid funn
       }),
     }),
   );
-  assert.equal(unauthenticated.status, 503);
+  assert.equal(unauthenticated.status, 400);
 });
 
 test("connected workspace funnel metrics count unique candidate-role keys for 30 days", async () => {
@@ -215,7 +217,7 @@ test("connected workspace funnel metrics count unique candidate-role keys for 30
     referralsConfirmed: 1,
   });
   const analyticsQuery = calls.find((url) =>
-    url.includes("ea_referral_events?select=kind"),
+    url.includes("ea_referral_events?select=id,kind"),
   );
   assert.match(analyticsQuery, /created_at=gte\./);
   assert.match(analyticsQuery, /limit=10000/);
@@ -226,12 +228,16 @@ test("intake analytics only records eligible, verified candidate-role events", a
   const inserted = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
-    if (url.endsWith("/auth/v1/user"))
-      return Response.json({
-        id: OTHER_ID,
-        email: "candidate@example.invalid",
-        email_confirmed_at: "2026-10-24T00:00:00.000Z",
-      });
+    if (url.includes("/rpc/ea_referral_claim_analytics_attempt"))
+      return Response.json({ allowed: true });
+    if (url.includes("ea_referral_jobs?select=*&canonical_job_id="))
+      return Response.json([
+        {
+          id: "00000000-0000-4000-8000-000000000010",
+          canonical_job_id: "EA:12345",
+          title: "Test role",
+        },
+      ]);
     if (url.includes("ea_referral_events?select=id")) return Response.json([]);
     if (url.endsWith("/ea_referral_events") && init.method === "POST") {
       inserted.push(JSON.parse(init.body));
@@ -249,13 +255,8 @@ test("intake analytics only records eligible, verified candidate-role events", a
         authorization: "Bearer signed.jwt.token",
       },
       body: JSON.stringify({
-        event: "quick_checks_passed",
-        eligibility: {
-          previouslyApplied: true,
-          previouslyReferred: false,
-          knowsOwner: false,
-          inListedLocation: true,
-        },
+        event: "candidate_selected",
+        sessionKey: "anonymous-session-1234",
       }),
     }),
   );
@@ -270,13 +271,17 @@ test("intake analytics only records eligible, verified candidate-role events", a
         origin: "https://referral.example.invalid",
         authorization: "Bearer signed.jwt.token",
       },
-      body: JSON.stringify({ event: "candidate_role_view" }),
+      body: JSON.stringify({
+        event: "candidate_role_view",
+        sessionKey: "anonymous-session-1234",
+        canonicalJobId: "EA:12345",
+      }),
     }),
   );
   assert.equal(accepted.status, 200);
   assert.equal(inserted.length, 1);
   assert.equal(inserted[0].kind, "candidate_role_view");
-  assert.equal(inserted[0].job_id, null);
+  assert.equal(inserted[0].job_id, "00000000-0000-4000-8000-000000000010");
   assert.match(inserted[0].session_key, /^[a-f0-9]{64}$/);
   assert.equal(JSON.stringify(inserted[0]).includes(OTHER_ID), false);
 });
@@ -673,12 +678,8 @@ test("connected candidate submission accepts a verified resume and persists only
       body: publicApplicationForm(),
     }),
   );
-  assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), {
-    ok: true,
-    applicationId: "application-created",
-    existing: false,
-  });
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { ok: true });
   assert.ok(
     calls.some((url) =>
       url.endsWith("/rpc/ea_referral_submit_public_application"),
@@ -698,7 +699,7 @@ test("connected candidate submission accepts a verified resume and persists only
   );
 });
 
-test("a duplicate candidate request returns its existing application without another write", async () => {
+test("a duplicate same-role request gets a uniform receipt without exposing an application ID", async () => {
   configure();
   const calls = [];
   globalThis.fetch = async (input, init = {}) => {
@@ -727,12 +728,8 @@ test("a duplicate candidate request returns its existing application without ano
     }),
   );
   const duplicateResult = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(duplicateResult));
-  assert.deepEqual(duplicateResult, {
-    ok: true,
-    applicationId: "existing-application",
-    existing: true,
-  });
+  assert.equal(response.status, 202, JSON.stringify(duplicateResult));
+  assert.deepEqual(duplicateResult, { ok: true });
   assert.ok(calls.some((url) => url.includes("jobs.ea.com")));
   assert.equal(
     calls.some((url) =>

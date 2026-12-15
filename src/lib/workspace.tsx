@@ -29,6 +29,7 @@ type WorkspaceData = {
   applications: Application[];
   activity: ActivityEvent[];
   funnelMetrics: FunnelMetrics;
+  funnelByJob: Record<string, Record<string, number>>;
 };
 type WorkspaceSnapshot = {
   data: WorkspaceData;
@@ -45,7 +46,10 @@ type SessionPayload = {
   user: { id: string; email: string } | null;
   isAdmin: boolean;
 };
-type WorkspacePayload = WorkspaceData & { slots?: ReferralSlot[] };
+type WorkspacePayload = WorkspaceData & {
+  slots?: ReferralSlot[];
+  funnelByJob?: Record<string, Record<string, number>>;
+};
 type WorkspaceStore = {
   getSnapshot(): WorkspaceSnapshot;
   getServerSnapshot(): WorkspaceSnapshot;
@@ -91,6 +95,7 @@ const emptyData = (): WorkspaceData => ({
   applications: [],
   activity: [],
   funnelMetrics: EMPTY_FUNNEL_METRICS,
+  funnelByJob: {},
 });
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -187,6 +192,7 @@ function createWorkspaceStore(): WorkspaceStore {
             applications: payload.applications,
             activity: payload.activity,
             funnelMetrics: payload.funnelMetrics ?? EMPTY_FUNNEL_METRICS,
+            funnelByJob: payload.funnelByJob ?? {},
           },
           slots: payload.slots ?? [],
           hasWorkspaceData: true,

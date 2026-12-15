@@ -1,32 +1,45 @@
 # Technical overview
 
-## Application
+## Application architecture
 
-- Next.js App Router with TypeScript. Server Components are preferred, with Client Components for browser interaction.
-- Route Handlers expose APIs. Domain behavior belongs in small typed modules under `src/lib/domain/`.
-- Server-only modules hold privileged provider access and configuration. The application runs in connected mode and fails closed when required configuration is missing. User-facing routes must not use in-memory fallback records.
-- Vercel Git integration is configured for production on `main`, with Preview deployments for other branches. Node.js 24 and npm are the project runtime/toolchain.
+The application uses Next.js App Router and TypeScript. Route handlers expose HTTP APIs. Domain transitions and validation live in typed modules under `src/lib/domain/`. Server-only modules own provider configuration and privileged Supabase operations. Candidate UI defaults to server rendering where interaction is not needed.
+
+The application runs in connected mode. Missing or failed required services stop protected operations. Do not use memory-backed fake records. Do not claim success until the provider confirms it.
 
 ## Data and security
 
-- Supabase Auth provides owner sessions. Owner authorization requires a verified session and exact match to server-side `ADMIN_USER_ID`.
-- Server-side Supabase access persists applications and private files. Repository migrations define the schema and database transitions. Public client roles must not receive direct access to private referral tables.
-- Canonical role IDs use `EA:<digits>`. One referral slot is maintained per canonical role. Confirmed referral outranks reservation. Unknown EA availability cannot admit intake.
-- Candidate identity uses normalized email. Same-role requests are idempotent; requests for another role by an existing candidate require single-use email verification. Eligibility and evidence remain role-specific.
-- Resumes and supporting files use a private Supabase Storage bucket. PDF/DOCX checks bound parsing and reject known active features, but are not antivirus scanning.
-- OpenRouter assessment, when configured, is explicitly owner-triggered and advisory. Resend supports code and owner-approved email paths. Neither provider's end-to-end behavior is confirmed by mocked tests.
+- Supabase Auth sessions protect the private owner workspace. Authorization also checks the server-side `ADMIN_USER_ID`.
+- Supabase database access uses server-only credentials. Candidate and owner data must not be exposed through public client roles.
+- Canonical EA role keys use `EA:<digits>`. Lookup must use live official availability and unknown results stop intake.
+- The referral slot is unique per role. A reservation pauses intake. Only owner confirmation after manual EA submission fills it.
+- Candidate requests retain role-specific eligibility and resume versions. Different roles are allowed for a verified candidate. Same-role retries are idempotent and success responses do not disclose internal IDs.
+- Email-code verification provides a short-lived HTTP-only cookie for candidate status access and updates. The public UI must never render internal request IDs.
+- Candidate files use private storage. PDF/DOCX parsing is bounded and rejects known active document features. It is not antivirus scanning.
+- Anonymous funnel events use a random per-session key and approved event names. They exclude contact data, resume content, authored messages, and raw URLs. Canonical role identifiers are resolved server-side.
 
-## Operational truth
+## Providers
 
-Repository code, migrations, and provider configuration are separate evidence. Mocks do not verify live providers or SQL behavior. The project state documented in this repository has connected-flow gaps, including isolated end-to-end verification, email delivery verification, and inconsistencies between visible email-code status and legacy signed-in status APIs. Provider dashboards and deployment state can change, so this document avoids treating a configuration snapshot as proof of operation.
+The code includes Supabase Auth, database persistence, and private file storage integrations. Resend supports transactional message and email-code paths. OpenRouter is optional and advisory for owner-triggered evidence assessment. Live provider configuration and end-to-end behavior are unverified. Use `.env.example` for setting names. Never inspect or commit real environment files.
 
-## Verification
+## Verification boundary
 
-- `npm test` runs domain and mocked server-contract tests.
-- `npm run check` runs lint, type, formatting, and focused test checks.
-- `npm run build` verifies a production build after application or Next.js configuration changes.
-- These commands do not establish live provider, storage, Auth delivery, or SQL behavior. Full write-path verification belongs in an isolated Supabase project with a private bucket, deterministic EA availability responses, synthetic data, and a mail sink.
+- `npm test` exercises domain rules and mocked server contracts. It does not test live Supabase, storage, EA availability, email delivery, or SQL concurrency.
+- `npm run lint`, `npm run typecheck`, `npm run format:check`, and `npm run build` cover code quality and buildability.
+- Isolated UAT must use a disposable database, private test bucket, synthetic candidates, deterministic EA responses, an authorized test owner, and a mail sink. Live EA checks, if authorized, must be read-only.
 
-## Documentation boundaries
+## Deployment and rollback
 
-Project documentation is maintained in [Intent](INTENT.md), [Product requirements](PRD.md), [User flow](USERFLOW.md), and this technical overview. Next.js version-specific instructions remain in `AGENTS.md` and the installed Next.js docs.
+Use the connected GitHub repository and existing Vercel project after verifying target branch, deployment, environment variables, and domain in the provider dashboards. Do not treat this document or repository configuration as proof of current production state.
+
+Before a release:
+
+1. Confirm the exact commit and review its diff.
+2. Run `npm run check` and `npm run build`.
+3. Apply migrations to an isolated Supabase project and run migration and concurrency checks.
+4. Verify preview provider configuration and candidate/owner journeys with synthetic data.
+5. Back up production data and confirm migration reversibility or a forward-fix plan before requesting production approval.
+6. Deploy a preview, inspect build/runtime logs, and complete the release checklist in [Release evidence](RELEASE_EVIDENCE.md).
+
+Production migrations and consequential production changes require explicit authorization. The additive migrations introduced in the current work still need isolated database verification before production use. Do not manually delete production records or storage objects as part of rollback.
+
+For an application-only rollback, redeploy the last verified deployment or revert the specific application commit through GitHub and allow Vercel to build it. For a database change, prefer a reviewed forward migration. Restore a backup only under an approved recovery plan after confirming the affected records and data-loss window. Coordinate code rollback with schema compatibility because a code revert does not undo an applied migration.

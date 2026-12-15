@@ -55,6 +55,7 @@ export async function POST(request: Request) {
         fields: parsed.flags,
         missingFields,
       },
+      extracted: parsed.fields,
     });
   } catch (error) {
     return fail(error);
