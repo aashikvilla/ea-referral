@@ -12,4 +12,7 @@
 
 - No environment files or credential values were read.
 - No GitLab destination or authenticated GitLab account could be identified from available project or integration configuration.
-- Provider-backed UAT and production push remain pending. Do not treat code, migration history, or mocked tests as complete end-to-end verification.
+- UAT reserve/release completed. The database was verified back at `ready_for_review` with no referral slot.
+- Commit `f476ac8926f51ed4489352c7e2c8ccd02221e13b` was pushed to `main`. Its Vercel Production deployment became READY, and `/`, `/status`, and `/privacy` returned HTTP 200.
+- Lint, typecheck, all 76 tests, and production build passed. The aggregate `npm run check` remains blocked by repo-wide Prettier warnings, including unchanged files. Only changed files in scope were formatted.
+- Authenticated owner-page browser verification and private mobile layout verification remain outstanding because the browser session required fresh sign-in. No additional private or database writes were made after UAT.

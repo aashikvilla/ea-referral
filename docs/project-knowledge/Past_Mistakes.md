@@ -47,3 +47,7 @@ The current production candidate submission route calls `requireUser`, so disabl
 ## Do not infer the visible flow from a similarly named legacy API
 
 The current public status page uses the profile-code endpoints and receives matching statuses during verification. Separate `/api/status*` endpoints still require a signed-in user, and `/api/status/access` returns 503. Likewise, old staged-upload endpoints remain authenticated while the public wizard uses a non-persistent preview and uploads files on final submission. Trace the UI's actual network calls before documenting or testing an API as part of the user flow; record parallel legacy paths as mismatches until retired or aligned.
+
+## Do not turn an action error into a workspace-load failure
+
+A rejected owner action, such as an invalid same-state status transition, is not proof that the owner workspace data is unavailable. Returning its error through the global workspace load state hides all private workspace content and prevents recovery. Keep action failures scoped to that control and preserve the last loaded snapshot after a transient refresh failure. Clear it whenever session verification fails or the admin API returns 401/403.
