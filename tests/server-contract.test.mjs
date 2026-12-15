@@ -929,28 +929,16 @@ test("repository RPC calls use server credentials and pass actor IDs explicitly"
   });
 });
 
-test("a candidate cannot submit for another role after an application exists", async () => {
+test("candidate submissions accept a confirmed different-role application", async () => {
   configure();
   let requestBody;
   globalThis.fetch = async (_input, init = {}) => {
     requestBody = JSON.parse(String(init.body));
-    return Response.json(
-      {
-        code: "23505",
-        message: "candidate_already_applied_for_another_role",
-      },
-      { status: 409 },
-    );
+    return Response.json({ id: "application-2", existing: false });
   };
   const repository = new SupabaseReferralRepository();
-  await assert.rejects(
-    repository.createApplication({ jobId: "EA:508741" }),
-    (error) => {
-      assert.equal(error.status, 409);
-      assert.match(error.message, /already applied for another EA role/i);
-      return true;
-    },
-  );
+  const result = await repository.createApplication({ jobId: "EA:508741" });
+  assert.deepEqual(result, { id: "application-2", existing: false });
   assert.equal(requestBody.p_actor_id, undefined);
   assert.equal(requestBody.p_input.jobId, "EA:508741");
 });

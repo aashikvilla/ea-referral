@@ -50,7 +50,7 @@ export function CandidateShell({
       </header>
       <main>{children}</main>
       {showFooter && (
-        <footer className="mx-auto mt-10 flex max-w-7xl flex-col gap-3 border-t border-[#e5eaf0] px-5 py-5 text-xs leading-5 text-[#6a7889] sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <footer className="mx-auto mt-10 flex max-w-7xl flex-col gap-3 border-t border-[#e5eaf0] px-5 py-5 text-xs leading-5 text-[#526174] sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>EA makes all hiring decisions. A referral is not a guarantee.</p>
           <Link
             href="/privacy"

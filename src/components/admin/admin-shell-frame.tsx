@@ -8,7 +8,8 @@ import { useWorkspace } from "@/lib/workspace";
 
 export function AdminShellFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { loading, error, session } = useWorkspace();
+  const { loading, error, hasWorkspaceData, refreshWorkspace, session } =
+    useWorkspace();
   const active =
     pathname === "/admin"
       ? "/admin"
@@ -38,7 +39,7 @@ export function AdminShellFrame({ children }: { children: ReactNode }) {
     );
   }
 
-  if (error) {
+  if (error && !hasWorkspaceData) {
     return (
       <div className="grid min-h-screen place-items-center bg-[#f7f8f5] p-6">
         <section className="max-w-lg rounded-2xl border border-[#e3d9c5] bg-white p-7 shadow-sm">
@@ -49,10 +50,20 @@ export function AdminShellFrame({ children }: { children: ReactNode }) {
             Admin data could not be loaded.
           </h1>
           <p className="mt-3 text-sm leading-6 text-[#6b7b73]">
-            The admin workspace is hidden until connected setup and data access
-            are available. No substitute records are shown while data is
-            unavailable.
+            No substitute records are shown while connected data is unavailable.
+            Retry after checking the connection.
           </p>
+          <p role="alert" className="mt-3 text-sm leading-6 text-[#785f32]">
+            {error}
+          </p>
+          <button
+            type="button"
+            className="mt-5 inline-flex min-h-11 items-center rounded-xl bg-[#1c5545] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#174738] disabled:opacity-50"
+            onClick={() => void refreshWorkspace()}
+            disabled={loading}
+          >
+            {loading ? "Retrying…" : "Retry workspace load"}
+          </button>
         </section>
       </div>
     );
@@ -83,5 +94,25 @@ export function AdminShellFrame({ children }: { children: ReactNode }) {
     );
   }
 
-  return <AdminShell active={active}>{children}</AdminShell>;
+  return (
+    <AdminShell active={active}>
+      {error && hasWorkspaceData && (
+        <div
+          role="alert"
+          className="mb-5 flex flex-col gap-3 rounded-xl border border-[#eadbb8] bg-[#fcf6e9] px-4 py-3 text-sm text-[#785f32] sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>Workspace refresh failed. Showing the last loaded data. {error}</p>
+          <button
+            type="button"
+            className="min-h-11 shrink-0 rounded-lg border border-[#d7c79e] px-3 py-2 font-semibold hover:bg-[#f6edd8] disabled:opacity-50"
+            onClick={() => void refreshWorkspace()}
+            disabled={loading}
+          >
+            {loading ? "Retrying…" : "Retry refresh"}
+          </button>
+        </div>
+      )}
+      {children}
+    </AdminShell>
+  );
 }

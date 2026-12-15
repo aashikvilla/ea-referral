@@ -1,6 +1,5 @@
 import type {
   CreateJobInput,
-  JobAvailability,
   JobStatus,
   UpdateJobInput,
 } from "@/lib/domain/types";
@@ -116,7 +115,6 @@ const jobUpdateKeys = new Set([
   "officialUrl",
   "description",
   "status",
-  "availability",
 ]);
 
 export function updateJobInput(
@@ -189,21 +187,6 @@ export function updateJobInput(
       );
     }
     result.status = status as JobStatus;
-  }
-  if ("availability" in record) {
-    const availability = record.availability;
-    const allowed: JobAvailability[] = ["open", "closed", "unknown"];
-    if (
-      typeof availability !== "string" ||
-      !allowed.includes(availability as JobAvailability)
-    ) {
-      throw new ApiError(
-        400,
-        "invalid_request",
-        "Choose open, closed, or unknown availability.",
-      );
-    }
-    result.availability = availability as JobAvailability;
   }
   return result;
 }

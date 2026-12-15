@@ -18,7 +18,7 @@ import type {
   UpdateJobInput,
 } from "@/lib/domain/types";
 import { checkEligibility } from "@/lib/domain/eligibility";
-import { isIntakeAvailable } from "@/lib/domain/slots";
+import { getReferralSlot, isIntakeAvailable } from "@/lib/domain/slots";
 import type { AssessmentResult } from "@/server/assessment";
 
 const card =
@@ -692,7 +692,6 @@ function JobForm({ job }: { job?: Job }) {
       ? await updateJob(job.id, {
           ...common,
           status: job.status,
-          availability: job.availability,
         } satisfies UpdateJobInput)
       : await addJob(common);
     setMessage(result.message);
@@ -805,15 +804,17 @@ function JobForm({ job }: { job?: Job }) {
         </form>
         <div className="space-y-4">
           <Notice warning>
-            Job availability is not checked automatically. Confirm it against
-            the official EA listing before sharing a referral link.
+            Live availability is checked against EA Careers when a candidate
+            requests this role and again before submission.
           </Notice>
           <Panel title="Before sharing">
             <ul className="space-y-3 text-sm leading-5 text-[#68786f]">
               <li>✓ Check canonical job ID and official URL.</li>
               <li>✓ Add locations exactly as listed on the role.</li>
               <li>✓ Paste current job details for a grounded review.</li>
-              <li>○ Set availability after checking the official page.</li>
+              <li>
+                ✓ Candidate intake requires a fresh official listing check.
+              </li>
             </ul>
           </Panel>
         </div>
@@ -875,10 +876,6 @@ function JobWorkspace({ jobId }: { jobId: string }) {
       : (a, b) => b.matchScore - a.matchScore,
   );
   const currentJob = job;
-  async function updateAvailability(value: Job["availability"]) {
-    const result = await updateJob(currentJob.id, { availability: value });
-    setNotice(result.message);
-  }
   async function updateJobStatus(value: Job["status"]) {
     const result = await updateJob(currentJob.id, { status: value });
     setNotice(result.message);
@@ -1080,10 +1077,11 @@ function JobWorkspace({ jobId }: { jobId: string }) {
           )}
         </Panel>
         <div className="space-y-4">
-          <Panel title="Job availability">
+          <Panel title="Stored availability (reference only)">
             <p className="text-sm leading-6 text-[#697a70]">
-              Status is manually checked. An inaccessible listing stays unknown
-              until you confirm it.
+              This saved value is historical context, not proof of a current EA
+              listing. Candidate intake and submission require a fresh official
+              EA Careers check.
             </p>
             <div className="mt-4 flex items-center justify-between">
               <StatusPill
@@ -1099,17 +1097,6 @@ function JobWorkspace({ jobId }: { jobId: string }) {
               <span className="text-xs text-[#8a968f]">
                 {shortDate(job.availabilityCheckedAt)}
               </span>
-            </div>
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              {(["open", "unknown", "closed"] as const).map((status) => (
-                <button
-                  key={status}
-                  onClick={() => updateAvailability(status)}
-                  className={`${secondary} !px-2 text-xs`}
-                >
-                  {titleCase(status)}
-                </button>
-              ))}
             </div>
             <a
               href={job.officialUrl}
@@ -1220,7 +1207,9 @@ function CandidateDetail({ applicationId }: { applicationId: string }) {
     );
   const currentApp = app;
   const currentJob = job;
-  const slot = slots.find((item) => item.jobId === currentJob.id);
+  const slot =
+    slots.find((item) => item.jobId === currentJob.id) ??
+    getReferralSlot(currentJob, applications);
   const canReserve = Boolean(
     app.resumeReady &&
     slot?.status === "available" &&
@@ -1495,10 +1484,13 @@ function CandidateDetail({ applicationId }: { applicationId: string }) {
                   "not_selected",
                   "slot_filled_other",
                   "selected_pending_submission",
+                  "shortlisted",
                 ].includes(app.status)}
                 onClick={() => decide("shortlisted")}
               >
-                Shortlist candidate
+                {app.status === "shortlisted"
+                  ? "Already shortlisted"
+                  : "Shortlist candidate"}
               </button>
               <button
                 className={`${secondary} w-full`}

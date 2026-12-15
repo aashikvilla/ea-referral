@@ -11,6 +11,7 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: ApiErrorCode,
     message: string,
+    public readonly reason?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -33,6 +34,7 @@ export function fail(error: unknown): Response {
       {
         ok: false,
         code: error.code,
+        ...(error.reason ? { reason: error.reason } : {}),
         message: error.message,
         error: { code: error.code, message: error.message },
       },

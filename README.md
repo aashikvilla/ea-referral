@@ -42,7 +42,7 @@ npm run start        # Serve the production build
 
 ## Current deployment state
 
-The Vercel project `ea-referral` is linked to `aashikvilla/ea-referral`, deploys `main` with Node 24, and uses `https://ea-referral.vercel.app`. Its environment is connected-only. The Supabase project is active; all five repository migrations are applied, ten referral tables have RLS and FORCE RLS enabled, client roles have no table access, the service role has the required access, the resume bucket is private, and database advisors report no issues.
+The Vercel project `ea-referral` is linked to `aashikvilla/ea-referral`, deploys `main` with Node 24, and uses `https://ea-referral.vercel.app`. Its environment is connected-only. The Supabase project is active; all nine repository migrations, including verified multi-role candidate submission, are applied. Ten referral tables have RLS and FORCE RLS enabled, client roles have no table access, the service role has the required access, and the resume bucket is private. Database advisor findings are documented in [SETUP.md](docs/SETUP.md).
 
 The owner account exists and its UUID is set as `ADMIN_USER_ID` in Vercel Production. Configure and verify Supabase email OTP delivery before using connected sign-in and intake. See the setup guide for the complete checklist and limits.
 

@@ -7,21 +7,29 @@ import { checkEaListingAvailability } from "../src/server/ea-listing-availabilit
 const checkedAt = new Date("2026-11-27T12:00:00.000Z");
 const canonicalJobId = "EA:508741";
 
-function searchPage({ id = "508741", results = 1 } = {}) {
+function searchPage({
+  id = "508741",
+  results = 1,
+  title = "Product Analyst",
+} = {}) {
   if (results === 0)
     return new Response(
       '<html><div class="list-controls__text__legend" aria-label="0 results"></div><h3>No jobs found</h3></html>',
       { headers: { "content-type": "text/html; charset=utf-8" } },
     );
   return new Response(
-    `<html><div class="list-controls__text__legend" aria-label="1 results"></div><article class="article article--result article--non-toggle"><h3><a href="https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/${id}">Product Analyst</a></h3><span class="list-item-location">Hyderabad, India</span><span class="list-item-id">Role ID ${id}</span><span class="list-item-workerType">Regular Employee</span><span class="list-item-department">EA Mobile</span></article></html>`,
+    `<html><div class="list-controls__text__legend" aria-label="1 results"></div><article class="article article--result article--non-toggle"><h3><a href="https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/${id}">${title}</a></h3><span class="list-item-location">Hyderabad, India</span><span class="list-item-id">Role ID ${id}</span><span class="list-item-workerType">Regular Employee</span><span class="list-item-department">EA Mobile</span></article></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } },
   );
 }
 
-function detailPage({ id = "508741", title = "Product Analyst" } = {}) {
+function detailPage({
+  id = "508741",
+  title = "Product Analyst",
+  description,
+} = {}) {
   return new Response(
-    `<html><head><meta property="og:title" content="${title}"><meta property="og:url" content="https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/${id}"></head><body><article class="article article--details"><div class="article__content__view__field field--locations"><div class="article__content__view__field__value"><strong>Locations</strong>: Hyderabad, Telangana, India<br></div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Role ID</div><div class="article__content__view__field__value">${id}</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Worker Type</div><div class="article__content__view__field__value">Regular Employee</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Studio/Department</div><div class="article__content__view__field__value">EA Mobile</div></div><div class="article__content__view__field__value">${title} — What you will do: use data to help the team.</div></article></body></html>`,
+    `<html><head><meta property="og:title" content="${title}"><meta property="og:url" content="https://jobs.ea.com/en_US/careers/JobDetail/Product-Analyst/${id}"></head><body><article class="article article--details"><div class="article__content__view__field field--locations"><div class="article__content__view__field__value"><strong>Locations</strong>: Hyderabad, Telangana, India<br></div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Role ID</div><div class="article__content__view__field__value">${id}</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Worker Type</div><div class="article__content__view__field__value">Regular Employee</div></div><div class="article__content__view__field"><div class="article__content__view__field__label">Studio/Department</div><div class="article__content__view__field__value">EA Mobile</div></div><div class="article__content__view__field__value">${description ?? `${title} — What you will do: use data to help the team.`}</div></article></body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8" } },
   );
 }
@@ -82,6 +90,24 @@ test("an exact EA public search result and matching detail page establish an ope
     requests[2].url.pathname,
     "/en_US/careers/JobDetail/Product-Analyst/508741",
   );
+});
+
+test("matching official role metadata is sufficient when the description omits the title", async () => {
+  const { fetcher } = officialFetcher({
+    search: searchPage({ title: "Analyst,Product" }),
+    detail: detailPage({
+      title: "Analyst,Product",
+      description: "What you will do: use data to help the team.",
+    }),
+  });
+  const result = await checkEaListingAvailability(canonicalJobId, {
+    now: checkedAt,
+    fetcher,
+  });
+
+  assert.equal(result.status, "open");
+  assert.equal(result.listing.title, "Analyst,Product");
+  assert.match(result.listing.description, /What you will do/);
 });
 
 test("an official exact search with zero current results is not listed", async () => {

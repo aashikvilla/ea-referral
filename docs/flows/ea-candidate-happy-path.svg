@@ -10,7 +10,7 @@
     <g fill="#edf7f0" stroke="#bbd8c5"><rect x="980" y="142" width="142" height="112" rx="16"/><rect x="1138" y="142" width="142" height="112" rx="16"/><rect x="1296" y="142" width="142" height="112" rx="16"/><rect x="1454" y="142" width="142" height="112" rx="16"/><rect x="1612" y="142" width="142" height="112" rx="16"/><rect x="1770" y="142" width="118" height="112" rx="16"/></g>
     <g stroke="#54718e" stroke-width="3" marker-end="url(#arrow)"><path d="M174 198H185"/><path d="M332 198H343"/><path d="M490 198H501"/><path d="M648 198H659"/><path d="M806 198H817"/><path d="M964 198H975"/><path d="M1122 198H1133"/><path d="M1280 198H1291"/><path d="M1438 198H1449"/><path d="M1596 198H1607"/><path d="M1754 198H1765"/></g>
     <g fill="#1b3b61" font-size="16" font-weight="700">
-      <text x="103" y="178"><tspan x="103">Job ID</tspan><tspan x="103" dy="22">+ email</tspan></text>
+      <text x="103" y="178"><tspan x="103">Job ID /</tspan><tspan x="103" dy="22">official URL</tspan></text>
       <text x="261" y="178"><tspan x="261">Validate</tspan><tspan x="261" dy="22">format</tspan></text>
       <text x="419" y="178"><tspan x="419">Check exact</tspan><tspan x="419" dy="22">live EA role</tspan></text>
       <text x="577" y="178"><tspan x="577">Check referral</tspan><tspan x="577" dy="22">slot</tspan></text>
@@ -25,7 +25,7 @@
     </g>
     <g fill="#60758b" font-size="12">
       <text x="419" y="280"><tspan x="419">open exact match</tspan><tspan x="419" dy="16">only</tspan></text>
-      <text x="735" y="280"><tspan x="735">blank form</tspan><tspan x="735" dy="16">is always allowed</tspan></text>
+      <text x="735" y="280"><tspan x="735">new emails continue blank;</tspan><tspan x="735" dy="16">other-role request needs code</tspan></text>
       <text x="893" y="280"><tspan x="893">all answers eligible</tspan><tspan x="893" dy="16">to continue</tspan></text>
       <text x="1209" y="280"><tspan x="1209">PDF/DOCX ≤4 MiB;</tspan><tspan x="1209" dy="16">4 contacts readable</tspan></text>
       <text x="1367" y="280"><tspan x="1367">skip without</tspan><tspan x="1367" dy="16">score penalty</tspan></text>
@@ -34,6 +34,6 @@
     </g>
   </g>
   <rect x="32" y="350" width="1856" height="44" rx="12" fill="#fff4e7" stroke="#efd5ad"/>
-  <text x="52" y="377" font-family="Arial,sans-serif" font-size="14" fill="#745322">Before successful submission: no job/application row. Upload preview parses in memory; final private file storage and database writes happen only at submit.</text>
+  <text x="52" y="377" font-family="Arial,sans-serif" font-size="14" fill="#745322">Candidate details follow verified role lookup. Before successful submission: no job/application row. Final private file storage and database writes happen only at submit.</text>
 </svg>
 

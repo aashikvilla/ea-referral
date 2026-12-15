@@ -99,29 +99,37 @@ export function AdminShell({
           </div>
         </aside>
         <div className="min-w-0">
-          <header className="flex h-[76px] items-center justify-between border-b border-stone-200 bg-[#fcfcf9] px-5 sm:px-8">
-            <div className="lg:hidden">
-              <Brand href="/admin" />
-            </div>
-            <nav className="flex gap-1 lg:hidden">
-              {adminNav.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`rounded-lg px-2 py-2 text-xs ${active === item.href ? "font-semibold text-teal-900" : "text-stone-600"}`}
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </nav>
-            <p className="hidden text-sm text-stone-500 lg:block">
-              Private admin workspace
-            </p>
-            <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1.5">
-              <span className="size-2 rounded-full bg-teal-600" />
-              <span className="text-xs font-medium text-stone-700">
-                Connected data
-              </span>
+          <header className="border-b border-stone-200 bg-[#fcfcf9]">
+            <div className="flex min-h-[76px] flex-col gap-2 px-4 py-3 sm:px-8 lg:flex-row lg:items-center lg:justify-between lg:py-0">
+              <div className="flex items-center justify-between gap-3 lg:hidden">
+                <Brand href="/admin" />
+                <div className="flex shrink-0 items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1.5">
+                  <span className="size-2 rounded-full bg-teal-600" />
+                  <span className="text-xs font-medium text-stone-700">
+                    Connected data
+                  </span>
+                </div>
+              </div>
+              <nav className="flex flex-wrap gap-1 lg:hidden">
+                {adminNav.map((item) => (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`inline-flex min-h-10 items-center rounded-lg px-2 py-2 text-xs ${active === item.href ? "font-semibold text-teal-900" : "text-stone-600"}`}
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </nav>
+              <p className="hidden text-sm text-stone-500 lg:block">
+                Private admin workspace
+              </p>
+              <div className="hidden items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1.5 lg:flex">
+                <span className="size-2 rounded-full bg-teal-600" />
+                <span className="text-xs font-medium text-stone-700">
+                  Connected data
+                </span>
+              </div>
             </div>
           </header>
           <main className="mx-auto max-w-[1440px] px-5 py-8 sm:px-8 sm:py-10">

@@ -24,9 +24,9 @@ A previously submitted role can remain in the comparison database after EA close
 
 On Windows, `next upgrade --revision latest` failed with `spawn npx ENOENT` even though npm and `npx.cmd` were installed. For a same-major patch upgrade, use `npm install --save-exact next@<version> eslint-config-next@<version>`, then run the project checks and production build.
 
-## Per-role duplicate checks do not enforce one request per candidate
+## Per-role duplicate checks do not enforce a one-role policy
 
-Checking `(candidate, job)` only prevents duplicate submissions for that role. When product policy limits a verified candidate to one submitted role, enforce the different-role check inside the candidate-locked database transaction so parallel requests cannot bypass it.
+Checking `(candidate, job)` only prevents duplicate submissions for that role. When the product temporarily required one role per email, a check outside the candidate-locked database transaction could be bypassed by parallel requests. The current policy permits verified requests for multiple roles, so do not restore that restriction based on this historical lesson. Preserve same-role idempotency and require verification before an existing email submits another role.
 
 ## Email-code endpoints need an IP limit as well as an email limit
 

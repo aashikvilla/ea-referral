@@ -396,7 +396,7 @@ function detailListing(
   );
   if (!articles?.length) return null;
   const description = articles.map(htmlText).join("\n").slice(0, 50_000);
-  if (!description || !description.includes(search.title)) return null;
+  if (!description) return null;
 
   const locations = locationsFromDetail(html, search.location);
   if (locations.length === 0) return null;

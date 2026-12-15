@@ -1,6 +1,6 @@
 # Setup and deployment
 
-This guide configures the connected app with Supabase and Vercel. All eight database migrations, including email identity and profile codes, are applied to the production Supabase project. The GitHub repository is linked to Vercel. The application fails closed until required settings and provider checks are complete: see [Current limits](#current-limits).
+This guide configures the connected app with Supabase and Vercel. All nine database migrations, including verified multi-role candidate submission, are applied to the production Supabase project. The GitHub repository is linked to Vercel. The application fails closed until required settings and provider checks are complete: see [Current limits](#current-limits).
 
 For click-by-click provider setup and the exact production environment variable values, see [Resend, Supabase, and Vercel Setup](RESEND_SUPABASE_VERCEL_SETUP.md).
 
@@ -42,14 +42,15 @@ The app expects these migrations, applied in timestamp order:
 6. `supabase/migrations/20261127133123_live_ea_listing_submission.sql`
 7. `supabase/migrations/20261127175602_one_candidate_application.sql`
 8. `supabase/migrations/20261128160000_email_identity_and_profile_codes.sql`
+9. `supabase/migrations/20261215064047_allow_candidate_multiple_roles.sql`
 
-All eight migrations are applied to the connected **ea-referral** Supabase project (`xqotcezfgirjdoowxpkz`). Verification confirmed 10 public tables with both RLS and FORCE RLS enabled, no table grants to `anon` or `authenticated`, 70 table grants to `service_role`, and the application RPCs are executable by `service_role` only. The two trigger functions are not executable by `anon` or `authenticated`; the bucket `ea_referral_resumes` is private and limited to 4 MiB. There should be no public storage policy for this bucket.
+All nine migrations are applied to the connected **ea-referral** Supabase project (`xqotcezfgirjdoowxpkz`). Verification confirmed 10 public tables with both RLS and FORCE RLS enabled, no table grants to `anon` or `authenticated`, 70 table grants to `service_role`, and the application RPCs are executable by `service_role` only. The two trigger functions are not executable by `anon` or `authenticated`; the bucket `ea_referral_resumes` is private and limited to 4 MiB. There should be no public storage policy for this bucket.
 
 The index migration adds indexes for the five previously unindexed foreign keys: `ea_referral_applications.candidate_id`, `ea_referral_audit.job_id`, `ea_referral_events.job_id`, `ea_referral_outbox.recipient_user_id`, and `ea_referral_resumes.job_id`. The corresponding unindexed-FK performance advisor findings are resolved. The privacy migration purges persisted notification outbox rows containing a candidate's email/message payload when that candidate is deleted, and rejects new queue entries when no matching candidate remains. It cannot recall a Resend request already in flight and accepted by the provider. Post-apply verification confirmed both privacy triggers are enabled and both trigger functions are `SECURITY INVOKER` with fixed `search_path=pg_catalog, public`. Other advisor INFO findings remain: 14 unused-index findings are expected before meaningful traffic, and 10 RLS/no-policy security INFO entries reflect the deliberate service-role-only table access. The advisors are not otherwise reported as clean.
 
 Do not run these existing migrations again. For a future migration, add a timestamped SQL file under `supabase/migrations/` and apply it once through the project's migration tooling (for example, link the Supabase CLI to this project and run `supabase db push` from the repository root). Running SQL in the dashboard SQL Editor does not necessarily record migration history, so use the same migration workflow consistently.
 
-To verify the completed setup, confirm **Database → Migrations** lists versions `20261023201621`, `20261025024815`, `20261025031810`, `20261025040049`, and `20261108113034`; the `ea_referral_*` tables and expected RPC functions exist; and **Storage → Buckets** contains a private `ea_referral_resumes` bucket with a 4 MiB file limit. The SQL Editor can check key objects, all five added indexes, and both privacy triggers:
+To verify the completed setup, confirm **Database → Migrations** lists versions `20261023201621`, `20261025024815`, `20261025031810`, `20261025040049`, `20261108113034`, `20261127133123`, `20261127175602`, `20261128160000`, and `20261215064047`; the `ea_referral_*` tables and expected RPC functions exist; and **Storage → Buckets** contains a private `ea_referral_resumes` bucket with a 4 MiB file limit. The SQL Editor can check key objects, all five added indexes, and both privacy triggers:
 
 ```sql
 select to_regclass('public.ea_referral_jobs') as jobs_table,

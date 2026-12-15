@@ -78,7 +78,10 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
   const [profileCodeRequested, setProfileCodeRequested] = useState(false);
   const [profileCodeMessage, setProfileCodeMessage] = useState("");
   const [profileVerified, setProfileVerified] = useState(false);
-  const [showcaseChoice, setShowcaseChoice] = useState<"yes" | "no" | "">("");
+  const [submissionVerificationRequired, setSubmissionVerificationRequired] =
+    useState(false);
+  const [showcaseChoice, setShowcaseChoice] = useState<"yes" | "no" | "">("no");
+  const [resumePreviewError, setResumePreviewError] = useState("");
   const [returnToReview, setReturnToReview] = useState(false);
   const [note, setNote] = useState("");
   const [linksText, setLinksText] = useState("");
@@ -348,6 +351,42 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     setAnswers((current) => ({ ...current, [key]: value }));
     setEligibilityAnswered((current) => ({ ...current, [key]: true }));
   }
+  async function previewResume(file: File) {
+    setResumePreviewError("");
+    setResumeReadiness(null);
+    setUploading(true);
+    const form = new FormData();
+    form.set("file", file);
+    form.set("canonicalJobId", canonicalJobId ?? jobId);
+    form.set("eligibility", JSON.stringify(answers));
+    try {
+      const response = await fetch("/api/resumes/preview", {
+        method: "POST",
+        body: form,
+      });
+      const value = await response.json();
+      if (!response.ok)
+        throw new Error(value.message || "The resume could not be checked.");
+      setResumeReadiness({
+        ready:
+          value.readiness?.ready === true && value.parserStatus === "ready",
+        missingFields: value.readiness?.missingFields ?? [],
+        parserStatus: value.parserStatus,
+      });
+      setError("");
+    } catch (reason) {
+      const message =
+        reason instanceof TypeError
+          ? "We couldn’t reach the resume-check service. Your selected file is still here. Retry the check or choose another file."
+          : reason instanceof Error
+            ? reason.message
+            : "The resume check is unavailable. Your selected file is still here. Retry the check.";
+      setResumePreviewError(message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function handleResume(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -368,33 +407,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       type: file.type || "Unknown file type",
     });
     setResumeFile(file);
-    setResumeReadiness(null);
-    setUploading(true);
-    const form = new FormData();
-    form.set("file", file);
-    form.set("canonicalJobId", canonicalJobId ?? jobId);
-    form.set("eligibility", JSON.stringify(answers));
-    void fetch("/api/resumes/preview", { method: "POST", body: form })
-      .then(async (response) => {
-        const value = await response.json();
-        if (!response.ok)
-          throw new Error(value.message || "The resume could not be checked.");
-        setResumeReadiness({
-          ready:
-            value.readiness?.ready === true && value.parserStatus === "ready",
-          missingFields: value.readiness?.missingFields ?? [],
-          parserStatus: value.parserStatus,
-        });
-        setError("");
-      })
-      .catch((reason: unknown) =>
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : "The resume could not be checked.",
-        ),
-      )
-      .finally(() => setUploading(false));
+    void previewResume(file);
     setError("");
   }
   function handleExtraFiles(event: ChangeEvent<HTMLInputElement>) {
@@ -500,9 +513,11 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       );
     } catch (reason) {
       setProfileCodeMessage(
-        reason instanceof Error
-          ? reason.message
-          : "The profile code could not be requested.",
+        reason instanceof TypeError
+          ? "We couldn’t reach the email service. Your request details are unchanged. Retry in a moment or continue without profile prefill."
+          : reason instanceof Error
+            ? reason.message
+            : "The profile code could not be requested.",
       );
     } finally {
       setUploading(false);
@@ -529,9 +544,11 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
       setStep("eligibility");
     } catch (reason) {
       setProfileCodeMessage(
-        reason instanceof Error
-          ? reason.message
-          : "That code could not be verified.",
+        reason instanceof TypeError
+          ? "We couldn’t reach the email service. Your details are unchanged. Retry verification or continue without prefill."
+          : reason instanceof Error
+            ? reason.message
+            : "That code could not be verified.",
       );
     } finally {
       setUploading(false);
@@ -567,12 +584,6 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
     setStep("showcase");
   }
   function nextFromShowcase() {
-    if (showcaseChoice === "") {
-      setError(
-        "Choose whether you’d like to add anything. Skipping is completely fine.",
-      );
-      return;
-    }
     if (showcaseChoice === "yes" && Array.from(note).length > 500) {
       setError("Keep your note to 500 characters or fewer.");
       return;
@@ -641,10 +652,21 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         body: form,
       });
       const value = await response.json();
-      if (!response.ok)
+      if (!response.ok) {
+        if (
+          response.status === 409 &&
+          value.reason === "profile_verification_required"
+        ) {
+          setSubmissionVerificationRequired(true);
+          setError(
+            "This email is already associated with another request. Verify the email to continue. Your form details and selected files are still here.",
+          );
+          return;
+        }
         throw new Error(
           value.message || "Your request could not be submitted.",
         );
+      }
       const applicationId = value.applicationId || value.id;
       if (typeof applicationId !== "string" || applicationId.length === 0)
         throw new Error(
@@ -658,6 +680,38 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
         reason instanceof Error
           ? reason.message
           : "Your request could not be submitted.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function verifySubmissionEmail() {
+    const email = candidate.email.trim().toLowerCase();
+    setUploading(true);
+    setProfileCodeMessage("");
+    try {
+      const response = await fetch("/api/profiles/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code: profileCode }),
+      });
+      const value = await response.json();
+      if (!response.ok)
+        throw new Error(value.message || "That code could not be verified.");
+      setProfileVerified(true);
+      setProfileCode("");
+      setProfileCodeMessage(
+        "Email verified. Submit again to continue with this request.",
+      );
+      setError("");
+    } catch (reason) {
+      setProfileCodeMessage(
+        reason instanceof TypeError
+          ? "We couldn’t reach the email service. Your request details are unchanged. Retry verification."
+          : reason instanceof Error
+            ? reason.message
+            : "That code could not be verified.",
       );
     } finally {
       setUploading(false);
@@ -694,10 +748,10 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <p className="font-semibold text-[#294c78]">
                 Step {stepIndex + 1} of 6{" "}
-                <span className="text-[#9db0c5 mx-1">·</span>{" "}
+                <span className="mx-1 text-[#526174]">·</span>{" "}
                 {stepNames[stepIndex]}
               </p>
-              <p className="text-[#6a7d93]">{progress}% complete</p>
+              <p className="text-[#526174]">{progress}% complete</p>
             </div>
             <div
               className="h-1.5 overflow-hidden rounded-full bg-[#e5edf6]"
@@ -717,7 +771,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                 <li
                   key={name}
                   aria-current={index === stepIndex ? "step" : undefined}
-                  className={`min-w-0 text-[9px] leading-4 sm:text-[11px] ${index === stepIndex ? "font-bold text-[#2456c7]" : index < stepIndex ? "font-medium text-[#4f6d8d]" : "text-[#91a0b1]"}`}
+                  className={`min-w-0 text-[9px] leading-4 sm:text-[11px] ${index === stepIndex ? "font-bold text-[#2456c7]" : index < stepIndex ? "font-medium text-[#4f6d8d]" : "text-[#526174]"}`}
                 >
                   <span className="flex items-center gap-1.5 sm:gap-2">
                     <span
@@ -867,6 +921,10 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                     <ResumeStep
                       localResume={localResume}
                       onChoose={handleResume}
+                      onRetry={() => {
+                        if (resumeFile) void previewResume(resumeFile);
+                      }}
+                      previewError={resumePreviewError}
                       onBack={() => setStep("details")}
                       onNext={advanceResume}
                       readiness={resumeReadiness}
@@ -942,6 +1000,66 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                       {error}
                     </p>
                   )}
+                  {submissionVerificationRequired && (
+                    <div className="mt-4 rounded-xl border border-[#d7e8f8] bg-[#f2f8ff] p-4">
+                      <h2 className="font-semibold text-[#1b3b61]">
+                        Verify this email to continue
+                      </h2>
+                      <p className="mt-1 text-sm leading-6 text-[#526174]">
+                        We’ll verify the address only. Your saved profile will
+                        not replace the details in this request.
+                      </p>
+                      {profileCodeMessage && (
+                        <p
+                          className="mt-2 text-sm leading-5 text-[#496681]"
+                          role="status"
+                        >
+                          {profileCodeMessage}
+                        </p>
+                      )}
+                      {!profileCodeRequested ? (
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => void requestProfilePrefill()}
+                          className="mt-3 min-h-11 rounded-full border border-[#bfd3e9] px-5 text-sm font-semibold text-[#2456c7] disabled:opacity-60"
+                        >
+                          {uploading ? "Please wait…" : "Send a one-time code"}
+                        </button>
+                      ) : !profileVerified ? (
+                        <div className="mt-3 flex flex-wrap items-end gap-3">
+                          <label className="block text-sm font-semibold text-[#294c78]">
+                            One-time code
+                            <input
+                              className="mt-1 min-h-11 w-40 rounded-xl border border-[#c9d6e4] px-3 text-sm font-normal"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              value={profileCode}
+                              onChange={(event) =>
+                                setProfileCode(
+                                  event.target.value.replace(/\D/g, ""),
+                                )
+                              }
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={uploading || profileCode.length !== 6}
+                            onClick={() => void verifySubmissionEmail()}
+                            className="min-h-11 rounded-full bg-[#2456c7] px-5 text-sm font-semibold text-white disabled:opacity-60"
+                          >
+                            {uploading ? "Checking…" : "Verify email"}
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="mt-3 text-sm font-semibold text-[#337553]">
+                          Verified. Submit again to retry with your preserved
+                          request details.
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </section>
               <aside className="order-1 space-y-4 lg:order-2">
@@ -959,7 +1077,7 @@ export function IntakeFlow({ jobId }: { jobId: string }) {
                   <p className="mt-1 text-sm text-[#60758b]">
                     {job.team} · {job.location}
                   </p>
-                  <div className="mt-4 border-t border-[#edf2f7] pt-4 text-xs leading-5 text-[#687d94]">
+                  <div className="mt-4 border-t border-[#edf2f7] pt-4 text-xs leading-5 text-[#526174]">
                     <p>{job.canonicalJobId}</p>
                     <p className="mt-1">
                       Listing availability:{" "}
@@ -1019,7 +1137,7 @@ function Field({
       </span>
       {children}
       {hint && (
-        <span className="mt-1.5 block text-xs leading-5 text-[#687d94]">
+        <span className="mt-1.5 block text-xs leading-5 text-[#526174]">
           {hint}
         </span>
       )}
@@ -1055,7 +1173,7 @@ function Choice({
         <span className="text-sm font-medium text-[#2c4460]">{label}</span>
       </span>
       {description && (
-        <span className="mt-1 ml-7 block text-xs leading-5 text-[#687d94]">
+        <span className="mt-1 ml-7 block text-xs leading-5 text-[#526174]">
           {description}
         </span>
       )}
@@ -1181,7 +1299,7 @@ function EligibilityStep({
         <legend className="mb-3 text-sm font-semibold text-[#2c4460]">
           Are you located in one of the role’s listed locations?
         </legend>
-        <p className="mb-3 text-xs leading-5 text-[#687d94]">
+        <p className="mb-3 text-xs leading-5 text-[#526174]">
           {job.locations.join(" · ")}
         </p>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -1456,6 +1574,8 @@ function DetailsStep({
 function ResumeStep({
   localResume,
   onChoose,
+  onRetry,
+  previewError,
   onBack,
   onNext,
   readiness,
@@ -1463,6 +1583,8 @@ function ResumeStep({
 }: {
   localResume: LocalFile | null;
   onChoose: (event: ChangeEvent<HTMLInputElement>) => void;
+  onRetry: () => void;
+  previewError: string;
   onBack: () => void;
   onNext: () => void;
   readiness: {
@@ -1483,7 +1605,7 @@ function ResumeStep({
         <span className="block text-sm font-semibold text-[#2c4460]">
           Choose a resume file from this device
         </span>
-        <span className="mt-1 block text-xs leading-5 text-[#687d94]">
+        <span className="mt-1 block text-xs leading-5 text-[#526174]">
           PDF or DOCX · up to 4 MiB · checked for supported format and readable
           text
         </span>
@@ -1509,7 +1631,22 @@ function ResumeStep({
                 : "Waiting for the server resume check."}
         </p>
       )}
-      <p className="mt-2 text-xs leading-5 text-[#687d94]">
+      {previewError && !uploading && (
+        <div
+          className="mt-3 rounded-xl border border-[#d7e8f8] bg-[#f2f8ff] px-4 py-3 text-sm leading-6 text-[#405a76]"
+          role="status"
+        >
+          <p>{previewError}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-1 inline-flex min-h-11 items-center font-semibold text-[#2456c7] underline underline-offset-4"
+          >
+            Retry resume check
+          </button>
+        </div>
+      )}
+      <p className="mt-2 text-xs leading-5 text-[#526174]">
         Server checks the file type, structure, active features, and parsing
         limits. These checks are not a full antivirus scan and cannot detect
         every malware threat.
@@ -1557,18 +1694,13 @@ function ShowcaseStep({
         Your resume is the main item for review. Add a note or work sample only
         if it helps explain your experience.
       </p>
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <Choice
-          label="Yes, I’d like to add something"
-          selected={choice === "yes"}
-          onClick={() => setChoice("yes")}
-        />
-        <Choice
-          label="No, continue with my resume"
-          selected={choice === "no"}
-          onClick={() => setChoice("no")}
-        />
-      </div>
+      <button
+        type="button"
+        onClick={() => setChoice(choice === "yes" ? "no" : "yes")}
+        className="mt-4 min-h-11 rounded-full border border-[#bfd3e9] px-5 text-sm font-semibold text-[#2456c7] hover:bg-[#f2f8ff]"
+      >
+        {choice === "yes" ? "Skip optional material" : "Add optional material"}
+      </button>
       {choice === "yes" && (
         <div className="mt-6 space-y-5 border-t border-[#edf2f7] pt-5">
           <Field
@@ -1582,7 +1714,7 @@ function ShowcaseStep({
               onChange={(event) => setNote(event.target.value)}
               placeholder="A project, your contribution, or a result you’re proud of…"
             />
-            <span className="mt-1 block text-right text-xs text-[#687d94]">
+            <span className="mt-1 block text-right text-xs text-[#526174]">
               {Array.from(note).length}/500
             </span>
           </Field>
@@ -1623,7 +1755,7 @@ function ShowcaseStep({
                 className={
                   total > MAX_EXTRAS
                     ? "font-semibold text-red-700"
-                    : "text-[#687d94]"
+                    : "text-[#526174]"
                 }
               >
                 {formatBytes(total)} / 10 MiB
@@ -1650,7 +1782,7 @@ function ShowcaseStep({
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-xs text-[#687d94]">No files chosen.</p>
+              <p className="mt-2 text-xs text-[#526174]">No files chosen.</p>
             )}
           </div>
         </div>
@@ -1709,9 +1841,9 @@ function ReviewStep({
       <div className="mt-5 space-y-4">
         <section className="rounded-2xl border border-[#e1e9f2] px-4 py-2 sm:px-5">
           <div className="flex items-center justify-between gap-3 border-b border-[#edf2f7] py-3">
-            <h3 className="text-sm font-semibold text-[#1b3b61]">
+            <h2 className="text-sm font-semibold text-[#1b3b61]">
               Role and eligibility
-            </h3>
+            </h2>
           </div>
           <dl className="divide-y divide-[#edf2f7]">
             <ReviewRow
@@ -1742,9 +1874,9 @@ function ReviewStep({
         </section>
         <section className="rounded-2xl border border-[#e1e9f2] px-4 py-2 sm:px-5">
           <div className="flex items-center justify-between gap-3 border-b border-[#edf2f7] py-3">
-            <h3 className="text-sm font-semibold text-[#1b3b61]">
+            <h2 className="text-sm font-semibold text-[#1b3b61]">
               Contact details
-            </h3>
+            </h2>
             <button
               type="button"
               onClick={onEditDetails}
@@ -1780,9 +1912,9 @@ function ReviewStep({
         </section>
         <section className="rounded-2xl border border-[#e1e9f2] px-4 py-2 sm:px-5">
           <div className="flex items-center justify-between gap-3 border-b border-[#edf2f7] py-3">
-            <h3 className="text-sm font-semibold text-[#1b3b61]">
+            <h2 className="text-sm font-semibold text-[#1b3b61]">
               Optional material
-            </h3>
+            </h2>
             <button
               type="button"
               onClick={onEditShowcase}
@@ -1819,14 +1951,14 @@ function ReviewStep({
               {!note && showcaseLinks.length === 0 && files.length === 0 && (
                 <p>No note, links, or files added.</p>
               )}
-              <p className="text-xs text-[#687d94]">
+              <p className="text-xs text-[#526174]">
                 Optional material does not change the evidence coverage score.
               </p>
             </div>
           )}
         </section>
       </div>
-      <p className="mt-5 text-xs leading-5 text-[#687d94]">
+      <p className="mt-5 text-xs leading-5 text-[#526174]">
         The employee who shared the link reviews this request. A referral is
         never guaranteed. Your contact details and resume are stored for that
         review. This is not an EA job application.
@@ -1848,7 +1980,7 @@ function ReviewStep({
 function ReviewRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="grid gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-3">
-      <dt className="text-xs font-medium text-[#687d94]">{label}</dt>
+      <dt className="text-xs font-medium text-[#526174]">{label}</dt>
       <dd className="text-sm text-[#2c4460]">{value}</dd>
     </div>
   );
@@ -1865,7 +1997,7 @@ function CompleteStep({ submittedId }: { submittedId: string }) {
         submitted yet.
       </p>
       <div className="mt-5 rounded-xl bg-[#f1f6fc] p-4 text-sm">
-        <span className="text-xs text-[#687d94]">REQUEST RECEIPT</span>
+        <span className="text-xs text-[#526174]">REQUEST RECEIPT</span>
         <p className="mt-1 font-mono text-[#2456c7]">{submittedId}</p>
       </div>
       <Link

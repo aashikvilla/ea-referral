@@ -263,8 +263,15 @@ export class SupabaseReferralRepository implements ReferralRepository {
                   ? "The requested record was not found."
                   : status === 400
                     ? "The request violates a referral workflow rule."
-                    : "The data service is temporarily unavailable.";
-        throw new ApiError(status, code, message);
+                    : "The data service is temporarily unavailable. Your request was not confirmed. Please retry.";
+        throw new ApiError(
+          status,
+          code,
+          message,
+          profileVerificationRequired
+            ? "profile_verification_required"
+            : undefined,
+        );
       }
       return parsed;
     } catch (error) {
@@ -272,7 +279,7 @@ export class SupabaseReferralRepository implements ReferralRepository {
       throw new ApiError(
         503,
         "unavailable",
-        "The data service is temporarily unavailable.",
+        "The data service is temporarily unavailable. Your request was not confirmed. Please retry.",
       );
     }
   }

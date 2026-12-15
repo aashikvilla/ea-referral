@@ -17,8 +17,8 @@ export function ReferralHome() {
           Request a referral.
         </h1>
         <p className="mt-4 max-w-2xl text-sm leading-6 text-[#526174] sm:text-base sm:leading-7">
-          Enter the job ID and email you want to use. I’ll check EA Careers
-          before continuing with the rest of the form.
+          Start with an EA job ID or official Careers link. We’ll confirm the
+          live listing before asking for any personal details.
         </p>
       </header>
 
@@ -31,7 +31,7 @@ export function ReferralHome() {
           className="group flex min-h-16 items-center justify-between gap-4 rounded-2xl bg-[#2456c7] px-5 py-4 text-left text-white transition hover:bg-[#1b46aa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2456c7] sm:px-6"
         >
           <span className="text-base font-semibold">
-            {showRoleLookup ? "Enter an EA job ID" : "Request a referral"}
+            {showRoleLookup ? "Check an EA job ID" : "Request a referral"}
           </span>
           <span
             aria-hidden="true"

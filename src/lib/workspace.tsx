@@ -33,6 +33,7 @@ type WorkspaceData = {
 type WorkspaceSnapshot = {
   data: WorkspaceData;
   slots: ReferralSlot[];
+  hasWorkspaceData: boolean;
   loading: boolean;
   error: string | null;
   session: WorkspaceSession;
@@ -56,6 +57,7 @@ type WorkspaceStore = {
 type WorkspaceContextValue = WorkspaceData & {
   loading: boolean;
   error: string | null;
+  hasWorkspaceData: boolean;
   session: WorkspaceSession;
   slots: ReferralSlot[];
   refreshWorkspace(): Promise<boolean>;
@@ -125,6 +127,7 @@ function createWorkspaceStore(): WorkspaceStore {
   const initial: WorkspaceSnapshot = {
     data: emptyData(),
     slots: [],
+    hasWorkspaceData: false,
     loading: true,
     error: null,
     session: null,
@@ -141,11 +144,15 @@ function createWorkspaceStore(): WorkspaceStore {
     const requestId = ++requestVersion;
     publish((current) => ({ ...current, loading: true, error: null }));
     let verifiedSession: WorkspaceSession = null;
+    let ownerSessionVerified = false;
+    let authorizationRejected = false;
     try {
       const sessionResponse = await fetch("/api/session", {
         cache: "no-store",
         credentials: "same-origin",
       });
+      authorizationRejected =
+        sessionResponse.status === 401 || sessionResponse.status === 403;
       const sessionPayload = await readJson<SessionPayload>(sessionResponse);
       if (!sessionPayload.configured)
         throw new Error("Connected services are not configured.");
@@ -154,10 +161,13 @@ function createWorkspaceStore(): WorkspaceStore {
         isAdmin: sessionPayload.authenticated && sessionPayload.isAdmin,
       };
       if (verifiedSession.isAdmin) {
+        ownerSessionVerified = true;
         const response = await fetch("/api/admin/workspace", {
           cache: "no-store",
           credentials: "same-origin",
         });
+        authorizationRejected =
+          response.status === 401 || response.status === 403;
         const payload = await readJson<WorkspacePayload>(response);
         if (
           !Array.isArray(payload.jobs) ||
@@ -179,6 +189,7 @@ function createWorkspaceStore(): WorkspaceStore {
             funnelMetrics: payload.funnelMetrics ?? EMPTY_FUNNEL_METRICS,
           },
           slots: payload.slots ?? [],
+          hasWorkspaceData: true,
           session: verifiedSession,
           error: null,
         }));
@@ -188,6 +199,7 @@ function createWorkspaceStore(): WorkspaceStore {
           ...current,
           data: emptyData(),
           slots: [],
+          hasWorkspaceData: false,
           session: verifiedSession,
           error: null,
         }));
@@ -199,13 +211,23 @@ function createWorkspaceStore(): WorkspaceStore {
         cause instanceof Error
           ? cause.message
           : "The connected workspace could not be loaded.";
-      publish((current) => ({
-        ...current,
-        data: emptyData(),
-        slots: [],
-        session: verifiedSession,
-        error: message,
-      }));
+      publish((current) => {
+        const keepVerifiedSnapshot =
+          current.hasWorkspaceData &&
+          ownerSessionVerified &&
+          verifiedSession?.isAdmin === true &&
+          !authorizationRejected;
+        return keepVerifiedSnapshot
+          ? { ...current, session: verifiedSession, error: message }
+          : {
+              ...current,
+              data: emptyData(),
+              slots: [],
+              hasWorkspaceData: false,
+              session: authorizationRejected ? null : verifiedSession,
+              error: message,
+            };
+      });
       return false;
     } finally {
       if (requestId === requestVersion)
@@ -250,7 +272,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         message: "Wait for the connected workspace to finish loading.",
       };
     if (current.error)
-      return { ok: false, message: "The connected workspace is unavailable." };
+      return {
+        ok: false,
+        message: "Refresh the connected workspace before making changes.",
+      };
     try {
       const response = await fetch(path, {
         method,
@@ -271,7 +296,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "The connected action failed.";
-      store.publish((state) => ({ ...state, error: message }));
       return { ok: false, message };
     }
   }
@@ -315,6 +339,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ...data,
     loading,
     error,
+    hasWorkspaceData: snapshot.hasWorkspaceData,
     session,
     slots: snapshot.slots,
     refreshWorkspace: store.load,
