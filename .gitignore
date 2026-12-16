@@ -40,6 +40,9 @@ yarn-error.log*
 # Supabase CLI local linkage metadata and credentials
 /supabase/.temp/
 
+# Local synthetic UAT captures (screenshots and browser recordings)
+/uat/evidence/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

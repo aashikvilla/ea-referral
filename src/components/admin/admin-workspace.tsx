@@ -731,7 +731,7 @@ function Jobs() {
       <PageTitle
         eyebrow="Owner workspace · Jobs"
         title="Jobs and referral slots"
-        description="Manage job details and availability evidence. A slot only closes after a manual confirmation."
+        description="Manage saved job details. Open listings are saved after live EA verification; a slot closes only after manual confirmation."
       />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-[#728178]">
@@ -800,15 +800,15 @@ function Jobs() {
       {!filtered.length && (
         <Empty
           title="No matching roles"
-          text="Try a different search. Roles appear here after a candidate submits a complete request."
+          text="Try a different search. Roles appear here after a live lookup confirms an open EA listing."
         />
       )}
     </>
   );
 }
 
-function JobForm({ job }: { job?: Job }) {
-  const { addJob, updateJob } = useWorkspace();
+function JobForm({ job }: { job: Job }) {
+  const { updateJob } = useWorkspace();
   const router = useRouter();
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
@@ -831,22 +831,20 @@ function JobForm({ job }: { job?: Job }) {
       officialUrl: String(form.get("officialUrl") ?? "").trim(),
       description: String(form.get("description") ?? "").trim(),
     };
-    const result = job
-      ? await updateJob(job.id, {
-          ...common,
-          status: job.status,
-        } satisfies UpdateJobInput)
-      : await addJob(common);
+    const result = await updateJob(job.id, {
+      ...common,
+      status: job.status,
+    } satisfies UpdateJobInput);
     setMessage(result.message);
     setPending(false);
-    if (result.ok) router.push(job ? `/admin/jobs/${job.id}` : "/admin/jobs");
+    if (result.ok) router.push(`/admin/jobs/${job.id}`);
   }
   return (
     <>
       <PageTitle
-        eyebrow={`Owner workspace · Jobs · ${job ? "Edit" : "New"}`}
-        title={job ? "Edit role details" : "Add an EA role"}
-        description="Store the job information used for evidence review and a candidate-facing referral link. Confirm availability against the official listing."
+        eyebrow="Owner workspace · Jobs · Edit"
+        title="Edit role details"
+        description="Update role information used for evidence review. Availability is checked against the official listing when candidates look up this role."
       />
       <div className="grid gap-5 xl:grid-cols-[1fr_330px]">
         <form onSubmit={save} className={`${card} space-y-5 p-5 sm:p-7`}>
@@ -932,10 +930,7 @@ function JobForm({ job }: { job?: Job }) {
             <button className={button} disabled={pending}>
               {pending ? "Saving…" : "Save role"}
             </button>
-            <Link
-              href={job ? `/admin/jobs/${job.id}` : "/admin/jobs"}
-              className={secondary}
-            >
+            <Link href={`/admin/jobs/${job.id}`} className={secondary}>
               Cancel
             </Link>
             {message && (
@@ -3072,8 +3067,20 @@ export default function AdminWorkspace() {
   const job = jobs.find((item) => item.id === id);
   if (section === "overview") return <Dashboard />;
   if (section === "jobs" && id === "new") return <Jobs />;
-  if (section === "jobs" && id && parts[3] === "edit")
-    return <JobForm job={job} />;
+  if (section === "jobs" && id && parts[3] === "edit") {
+    if (job) return <JobForm job={job} />;
+    return (
+      <Empty
+        title="Role not found"
+        text="Roles appear after a live lookup confirms an open EA listing."
+        action={
+          <Link href="/admin/jobs" className={secondary}>
+            Return to jobs
+          </Link>
+        }
+      />
+    );
+  }
   if (section === "jobs" && id) return <JobWorkspace jobId={id} />;
   if (section === "jobs") return <Jobs />;
   if (section === "candidates" && id)

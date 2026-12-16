@@ -4,7 +4,7 @@ This matrix separates implementation evidence from end-to-end proof. The current
 
 | Requirement                                         | Implementation evidence                                                             | Verification state                                            | Remaining work                                                                                               |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Personal homepage, story, disclaimer, role lookup   | `src/components/candidate/referral-home.tsx`, `candidate-copy.ts`, `job-lookup.tsx` | Code present                                                  | Desktop/mobile UAT and visual captures                                                                       |
+| Personal homepage, story, disclaimer, role lookup   | `src/components/candidate/referral-home.tsx`, `candidate-copy.ts`, `job-lookup.tsx` | Code present; production homepage captured on desktop/mobile  | Interactive role lookup UAT and visual captures of candidate intake/status flows                             |
 | Live EA role check, fail closed                     | `/api/jobs/availability`, `src/server/ea-listing-availability.ts`                   | Mocked tests only                                             | Read-only live check and isolated deterministic UAT                                                          |
 | Three-stage intake and resume extraction            | `src/components/candidate/intake-flow.tsx`, `/api/resumes/preview`                  | Code present; build/typecheck passed before final docs update | Validate 320–430px layouts, extraction accuracy, provider failures, and complete candidate run               |
 | ID-free accepted request receipt                    | `/api/applications`, `CompleteStep`                                                 | Code contract changed                                         | Confirm no IDs in response/UI and run acceptance/idempotency UAT                                             |
@@ -26,7 +26,7 @@ On 2026-12-15, the integrated workspace passed `npm run check` (ESLint, Next.js 
 - The five new migrations and bulk-decision RPC behavior were also exercised in PGlite. Checks covered owner authorization, mixed-role rollback, protected terminal statuses, and successful bulk decisions. Multi-connection concurrency was not tested.
 - An independent security re-review found the earlier analytics, receipt, referral-confirmation, and bulk-decision findings addressed. No critical authorization bypass was found in the reviewed scope. Remaining checks include confirming Vercel overwrites `x-real-ip` as expected and SQL concurrency testing in an isolated database.
 - The Resend webhook endpoint accepts account-wide event subscriptions and has no application/domain filter. A `RESEND_WEBHOOK_SECRET` is not configured. Therefore webhook delivery tracking is not verified, and only Resend provider acceptance may be reported.
-- Browser UAT has reached the ID-free candidate completion state using a deterministic local fixture. This verifies the UI and receipt contract in that fixture only, not provider-backed submission or delivery. Final owner journey and curated evidence remain in progress.
+- The portable local browser runner passed the candidate and owner journeys on 2026-12-16 with deterministic route fixtures. It verified role rechecks, resume correction, ID-free receipt, candidate status access, owner shortlist/reserve/confirm, and explicit notification approval to a synthetic mail sink. This verifies the UI and adapter contracts only, not provider-backed submission or delivery.
 
 ## UX comparison
 
@@ -41,11 +41,34 @@ On 2026-12-15, the integrated workspace passed `npm run check` (ESLint, Next.js 
 
 ## Outstanding deliverables and release blockers
 
-- Finish isolated end-to-end candidate and owner UAT with a disposable database, private storage, synthetic resumes, test owner, and test mail sink. The current deterministic browser fixture does not prove provider-backed submission.
-- Desktop/mobile screenshots at 320, 375, 390, and 430px, tablet and desktop, accessibility review, and sanitized journey recordings.
+- Complete provider-backed candidate and owner UAT with a disposable database, private storage, synthetic resumes, test owner, and test mail sink. The local deterministic browser runner passed, but it does not prove provider-backed submission or delivery.
+- Capture and review candidate intake/status screenshots at 320–430px plus tablet and desktop, complete accessibility review, and sanitize journey recordings. The browser runner checks homepage overflow at 320, 375, 390, and 430px and captures selected synthetic screens.
 - Complete the independent security follow-up by verifying trusted proxy handling for `x-real-ip` and isolated SQL concurrency behavior.
 - Live provider checks for Supabase Auth/email, private uploads, Resend, OpenRouter, and EA read-only availability.
 - Production migration history and grants were checked, but final isolated multi-connection concurrency verification, production deployment target check, and approved rollback plan remain outstanding.
 - Measurement of completion time and required interactions using one comparable synthetic journey.
 
 Do not claim these items are complete based only on source inspection, mocks, or a successful build.
+
+## Release closeout (2026-12-16)
+
+### Production baseline before this release
+
+- At the start of this closeout, Vercel listed Production as `READY` for `main`, commit `d8e75f51444b49c93d17a6ebb00ce6cf1ed7c5d9` (`Complete EA referral candidate and owner workflows`). The deployment was aliased to `ea-referral.vercel.app`.
+- A read-only fetch of that baseline deployment returned HTTP 200 and the expected homepage content on 2026-12-16. This checks the baseline homepage response only; it does not verify interactive flows or provider-backed operations.
+- Desktop and mobile homepage captures are in the local temp directory `%TEMP%\ea-referral-release-evidence\` as `production-desktop.png` and `production-mobile.png`. Both were captured at 2026-12-15 23:18 India time, shortly after the deployment became ready. They show the public homepage at desktop and narrow mobile widths. They are local review artifacts and are intentionally not committed.
+
+### Actual and simulated evidence
+
+| Evidence                                                                                 | What it proves                                                                                                                                                                                                                                                | What it does not prove                                                                                                                    |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Production baseline Vercel deployment metadata and homepage HTTP 200                     | `main` commit `d8e75f5` was deployed to Production before this closeout and its homepage returned successfully                                                                                                                                                | The final closeout deployment, candidate or owner actions, external-provider health, SQL behavior, email delivery, or referral submission |
+| Production homepage screenshots in the local temp directory                              | The rendered homepage layout was visually captured on desktop and mobile                                                                                                                                                                                      | Full responsive coverage, accessibility, or interactive journey behavior                                                                  |
+| Isolated deterministic browser fixtures in `uat/run-browser-uat.mjs` and `uat/evidence/` | Candidate lookup/revalidation, resume correction, ID-free receipt, status access, responsive overflow at 320/375/390/430px, owner shortlist/reserve/confirm, and explicit approval to a synthetic `.invalid` mail sink; no page, console, or hydration errors | Live EA availability, Supabase Auth/database/storage, Resend delivery, OpenRouter responses, or a real persisted candidate request        |
+| PGlite migration/RPC checks                                                              | Covered SQL behavior described in the preceding integration evidence                                                                                                                                                                                          | Multi-connection production-equivalent concurrency or live Supabase behavior                                                              |
+
+No real candidate data was entered, no provider-backed candidate request or notification was sent, and no EA portal action was performed during this closeout. Synthetic values used in the local browser fixtures remain local. Provider-backed end-to-end verification remains open. Local browser captures and recordings are ignored by Git under `/uat/evidence/`; review them before any external sharing.
+
+### Session journal
+
+- 2026-12-16: At closeout start, confirmed local `main` matched `origin/main` at `d8e75f5` and Vercel Production was `READY` for that same SHA. A read-only homepage fetch returned HTTP 200. Inspected the existing production desktop/mobile captures and kept them in the local temp evidence directory. The portable local browser runner passed its candidate and owner fixture journeys without page, console, or hydration errors. This is not live-provider or database proof. The available project knowledge journal folder had been removed by the documentation consolidation commit; this release evidence file now retains the closeout notes. No architecture decision or new past-mistake entry was warranted.

@@ -1,0 +1,11 @@
+# Isolated browser UAT
+
+`run-browser-uat.mjs` drives the candidate journey and owner workspace in a local isolated browser session. Its deterministic route fixtures cover role availability, resume preview, request acceptance, status verification, owner shortlist, slot reservation, manual-confirmation recording, and an explicitly approved notification request to a synthetic mail sink. The routes model provider responses; they do not call providers, write persistent application data, send email, or verify Supabase authentication. The owner session is browser supplied and must not be represented as provider-authenticated proof.
+
+The SQL/RPC test reported separately by the backend harness uses PGlite and applies the repository migrations. Browser fixtures and PGlite results must remain separate from live-provider claims.
+
+The repo does not include Playwright as a dependency. For a temporary local run, install Playwright outside the repository and set `PLAYWRIGHT_MODULE` to that module's package entry, `UAT_BASE_URL` to an isolated local server on `localhost`, `127.0.0.1`, or `::1`, and `UAT_EVIDENCE_DIR` to a private evidence directory. The runner refuses non-local origins. Start the app from an isolated checkout with dummy provider settings; do not load repository `.env` files into the UAT server. Point the runner at that server and run `node uat/run-browser-uat.mjs` from the repository root.
+
+The run checks candidate role revalidation, resume correction after a missing phone value, ID-free request receipt, synthetic email-code status access, responsive homepage overflow at 320–430px, owner shortlist and referral-slot transitions, and the notification approval token/action sent to the local fixture mail sink. A passing result is UI and adapter-contract evidence only. It does not establish provider delivery, database persistence/atomicity, real auth, EA listing accuracy, or successful manual EA portal submission. Hydration warnings caused by browser-mutated inputs are reported separately from application console errors.
+
+Capture files are synthetic-only. Review them before sharing. No real candidate details, OTPs, or provider credentials may appear in screenshots or recordings.

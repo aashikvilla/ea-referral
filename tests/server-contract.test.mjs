@@ -442,7 +442,7 @@ test("job request validation accepts canonical EA details and rejects URL lookal
   );
 });
 
-test("admin job creation is disabled because roles are created with complete candidate submissions", async () => {
+test("manual admin job creation stays disabled", async () => {
   configure();
   let requests = 0;
   globalThis.fetch = async (input) => {

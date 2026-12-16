@@ -8,7 +8,7 @@ export async function POST(request: Request) {
     throw new ApiError(
       404,
       "not_found",
-      "Jobs are created automatically when a candidate submits a complete request.",
+      "Jobs are saved automatically after a live EA lookup confirms an open listing.",
     );
   } catch (error) {
     return fail(error);
