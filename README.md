@@ -15,6 +15,14 @@ npm run dev
 
 The server fails closed until required Supabase and owner settings are valid. Do not put private keys in browser-prefixed variables or commit `.env.local`.
 
+## GitHub Codespaces
+
+Create a Codespace from the repository. The devcontainer uses Node.js 24, runs `npm ci` after creation, and starts Next.js on `0.0.0.0:3000`. `APP_ORIGIN` is set at startup to `https://${CODESPACE_NAME}-3000.app.github.dev`. The forwarded port is private by default; use the Codespaces Ports panel to open it to yourself.
+
+Before creating the Codespace, add the required repository or organization Codespaces secrets in GitHub Settings. Use these names: `EA_REFERRAL_MODE`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, and `ADMIN_USER_ID`. Set `EA_REFERRAL_MODE` to `connected`. Codespaces injects available secrets as environment variables; do not paste them into files, commit them, or print them in terminal output. Optional provider secrets are only needed when using those integrations.
+
+**This Codespace connects to the existing Production Supabase project.** Any real candidate submission, status change, owner action, email, or uploaded file can affect production data or users. Use it for development only with care; no isolated database or test-data mode is configured here. Do not use real candidate information for experiments.
+
 ## Required environment variables
 
 - `EA_REFERRAL_MODE=connected`
